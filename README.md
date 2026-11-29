@@ -21,6 +21,39 @@ Decompilation and native port of 1998's Carmageddon 2.
 > from the retail disassembly and are still being verified; test logs are only active when
 > the `autokeys.txt` test harness is used.
 
+### Fork roadmap — what is still left to do
+
+**Physics & collisions**
+- Car-vs-car and car-vs-wall pile-ups can still "explode" (a car pinned between an opponent
+  and a wall gets huge impulses and is thrown too far, with excessive damage). The isolated
+  solver pieces match the original; the remaining suspect is the multi-body contact loop
+  (`SetUpQuickHingeData` / `DoCollisions`).
+- Car shaking/jitter reported after collisions (even after repair) — not yet reproduced in tests.
+- After damage + repair the rear of the car can sit too high and handle badly.
+- Jointed body parts (doors, bonnet, flaps) can glitch, especially on Android. A retail-faithful
+  `MoveJointedObject` exists behind `C2_MJO_RETAIL` but still causes an intermittent hang.
+- 64-bit builds still use simplified collision code (32-bit builds use the original algorithms).
+
+**AI (opponents, cops, pedestrians)**
+- Opponent behaviours ported from assembly (pursue, get near player, rematerialise) still need
+  to be verified against the original game.
+- Opponents occasionally get launched by wall/explosive contacts.
+- Cop behaviour and pedestrian AI need a full play-test pass.
+
+**Game features & presentation**
+- Car image in the race menu should blink (throb) like the original; it stays dim.
+- Race-start camera dive (top-down grid view into the car) to check against the original.
+- Skid marks are ported but not visually verified.
+- Spatial (3D) sound service is still empty.
+- Remaining stubs: `FlyCar` (cheat), `FrozenCamera`, some joystick functions.
+
+**Android (AYN Thor)**
+- Image is stretched on the Thor screen; controls/feel still being tuned.
+
+**Method**
+- Each fix is compared with the original game (gameplay recordings, retail disassembly and
+  A/B runs against the original executable) before being kept.
+
 ## Status
 
 Screenshot progress
