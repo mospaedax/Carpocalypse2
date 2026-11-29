@@ -6,6 +6,19 @@
 
 Decompilation and native port of 1998's Carmageddon 2.
 
+> **About this fork — "VibeCoded"**
+>
+> This is an unofficial fork of [Link4Electronics/Carpocalypse2](https://github.com/Link4Electronics/Carpocalypse2).
+> Unlike the original project, whose author does **not** use AI, the changes in this fork
+> were made with an AI coding assistant (Claude Code): it is a *VibeCoded* fork.
+> All credit for the decompilation work goes to the original author; please report issues
+> with this fork here, not upstream.
+>
+> Fork focus: Android (AYN Thor, armeabi-v7a) and Windows 32-bit x87 builds, gameplay fixes
+> (pickups/smashables, crush damage, physics stability, crashes). Some functions were ported
+> from the retail disassembly and are still being verified; test logs are only active when
+> the `autokeys.txt` test harness is used.
+
 ## Status
 
 Screenshot progress
