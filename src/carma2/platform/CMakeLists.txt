@@ -69,6 +69,7 @@ elseif(CARPOCALYPSE2_PLATFORM_SDL3)
         sdl3/sdl3_rend.c
         sdl3/sdl3_ssdx.c
         sdl3/sdl3_ssdx.h
+        sdl3/orig_bridge.c
     )
     target_link_libraries(c2_platform PRIVATE SDL3::SDL3)
     if(NOT CARPOCALYPSE2_MATCHING)

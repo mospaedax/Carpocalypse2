@@ -1981,8 +1981,16 @@ C2_NAKED tFace_ref* C2_HOOK_FASTCALL FUN_004226d0(const br_vector3* pRay_pos, co
 
 // FindYVerticallyBelow2
 
+#if defined(C2_ORIG_BRIDGE) && defined(_WIN32) && defined(__i386__)
+#include "../platform/sdl3/orig_bridge.h"
+#define C2_CMP_004228b0 1
+#define C2_FN_004228b0 FUN_004228b0_c
+static int FUN_004228b0_c(tPhysics_object* pObject, void* pCollision_buffer, int pIndex);
+#else
+#define C2_FN_004228b0 FUN_004228b0
+#endif
 // FUNCTION: CARMA2_HW 0x004228b0
-int C2_NAKED C2_HOOK_FASTCALL FUN_004228b0(tPhysics_object* pObject, void* pCollision_buffer, int pIndex) {
+int C2_NAKED C2_HOOK_FASTCALL C2_FN_004228b0(tPhysics_object* pObject, void* pCollision_buffer, int pIndex) {
 #ifndef CARPOCALYPSE2_MATCHING
     int collision_count;
     int has_collision;
@@ -2733,6 +2741,76 @@ int C2_NAKED C2_HOOK_FASTCALL FUN_004228b0(tPhysics_object* pObject, void* pColl
     }
 #endif
 }
+
+#ifdef C2_CMP_004228b0
+/* Diagnostic A/B (orig_bridge build): "FUN_004228b0" runs retail, "FUN_004228b0_cmp" runs both. */
+int C2_HOOK_FASTCALL FUN_004228b0(tPhysics_object* pObject, void* pCollision_buffer, int pIndex) {
+    static FILE* log;
+    static tU8 saved[0x60 * 64];
+    static tU8 orig[0x60 * 64];
+    static br_vector3 omega_c;
+    int swap = C2OrigSwapped("FUN_004228b0");
+    int cmp = C2OrigSwapped("FUN_004228b0_cmp");
+    int orig_result;
+    int result;
+    int n;
+    int k;
+    br_vector3 omega0;
+
+    if (swap) {
+        C2OrigEnter();
+        result = ((int (__attribute__((fastcall)) *)(tPhysics_object*, void*, int))0x004228b0)(pObject, pCollision_buffer, pIndex);
+        C2OrigLeave();
+        return result;
+    }
+    if (!cmp || pIndex + 24 > 64) {
+        return FUN_004228b0_c(pObject, pCollision_buffer, pIndex);
+    }
+    n = (pIndex + 24) * 0x60;
+    memcpy(saved, pCollision_buffer, n);
+    omega0 = pObject->omega;
+    C2OrigEnter();
+    orig_result = ((int (__attribute__((fastcall)) *)(tPhysics_object*, void*, int))0x004228b0)(pObject, pCollision_buffer, pIndex);
+    C2OrigLeave();
+    memcpy(orig, pCollision_buffer, n);
+    memcpy(pCollision_buffer, saved, n);
+    omega_c = pObject->omega;
+    pObject->omega = omega0;
+    result = FUN_004228b0_c(pObject, pCollision_buffer, pIndex);
+    if (log == NULL) {
+        log = fopen("cmp_004228b0.txt", "w");
+    }
+    if (log != NULL) {
+        int bad = result != orig_result;
+        int m = pIndex + (result > orig_result ? result : orig_result);
+        for (k = pIndex * 24; k < m * 24 && !bad; k++) {
+            float d = ((float*)pCollision_buffer)[k] - ((float*)orig)[k];
+            if ((k % 24) == 3) {
+                extern tFace_ref gFace_list__car[];
+                int fc = ((int*)pCollision_buffer)[k] == 0 ? -1 : (int)(((tU8*)((int*)pCollision_buffer)[k] - (tU8*)gFace_list__car));
+                int fo = ((int*)orig)[k] == 0 ? -1 : (int)(((int*)orig)[k] - 0x744820);
+                if (fc != fo) { bad = 1; fprintf(log, "  face field k=%d c=%d o=%d" "\n", k, fc, fo); }
+            } else if ((k % 24) >= 1 && (k % 24) <= 2) {
+                if (((int*)pCollision_buffer)[k] != ((int*)orig)[k]) { bad = 1; fprintf(log, "  ptr field k=%d" "\n", k); }
+            } else if (d > 1e-3f || d < -1e-3f) {
+                bad = 1;
+                fprintf(log, "  field k=%d (slot %d) c=%.5f o=%.5f" "\n", k, k % 24, ((float*)pCollision_buffer)[k], ((float*)orig)[k]);
+            }
+        }
+        fprintf(log, "idx=%d c=%d o=%d %s" "\n", pIndex, result, orig_result, bad ? "DIFF" : "ok");
+        if (bad) {
+            for (k = pIndex; k < m; k++) {
+                float* c = (float*)pCollision_buffer + k * 24;
+                float* o = (float*)orig + k * 24;
+                fprintf(log, "  [%d] c: imp=%.4f f10=%.4f r1=(%.3f %.3f %.3f) r2=(%.3f %.3f %.3f) n=(%.3f %.3f %.3f) ty=%d" "\n", k, c[0], c[4], c[5], c[6], c[7], c[8], c[9], c[10], c[11], c[12], c[13], ((int*)c)[23]);
+                fprintf(log, "  [%d] o: imp=%.4f f10=%.4f r1=(%.3f %.3f %.3f) r2=(%.3f %.3f %.3f) n=(%.3f %.3f %.3f) ty=%d" "\n", k, o[0], o[4], o[5], o[6], o[7], o[8], o[9], o[10], o[11], o[12], o[13], ((int*)o)[23]);
+            }
+        }
+        fflush(log);
+    }
+    return result;
+}
+#endif
 
 #pragma auto_inline(off)
 // FUNCTION: CARMA2_HW 0x00422fe0

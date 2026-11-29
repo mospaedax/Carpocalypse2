@@ -4301,6 +4301,13 @@ void C2_HOOK_FASTCALL SetChangingPowerup(br_actor* pActor) {
 
 // FUNCTION: CARMA2_HW 0x004d8d30
 int C2_HOOK_FASTCALL GotPowerup(tCar_spec* pCar, int pIndex) {
+    {   /* test log */
+        extern FILE* gC2_test_impact_log;
+        if (gC2_test_impact_log != NULL) {
+            fprintf(gC2_test_impact_log, "GotPowerup car=%p index=%d\n", (void*)pCar, pIndex);
+            fflush(gC2_test_impact_log);
+        }
+    }
     GotPowerupEarwig(pCar, pIndex, 1, 1);
 }
 

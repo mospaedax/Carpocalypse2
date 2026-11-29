@@ -2200,8 +2200,204 @@ void C2_NAKED C2_HOOK_FASTCALL CalcPlayerConspicuousness(tOpponent_spec* pOppone
 // FUNCTION: CARMA2_HW 0x004ab190
 void C2_NAKED C2_HOOK_FASTCALL ProcessPursueAndTwat(tOpponent_spec* pOpponent_spec, tProcess_objective_command pCommand) {
 #ifndef CARPOCALYPSE2_MATCHING
+    tPursue_car_data* data;
+    tCar_spec* car;
+    br_vector3* our_pos;
+    br_vector3* their_pos;
+    br_vector3 wank;
+    br_vector3 section_v;
+    br_vector3 intersect;
+    br_scalar d;
+    br_scalar s;
+    br_scalar t;
+    br_scalar distance;
+    tFollow_path_result res;
+    char str[256];
+    tS16 section_no;
 
-    NOT_IMPLEMENTED();
+    data = &pOpponent_spec->pursue_car_data;
+    car = pOpponent_spec->car_spec;
+
+    switch (pCommand) {
+    case ePOC_start:
+        DoNotDprintf_opponent("%s: ProcessPursueAndTwat() - new objective started", car->driver_name);
+        data->direct_line_nodes[0].number_of_sections = 1;
+        data->direct_line_nodes[0].sections[0] = 10000;
+        data->direct_line_nodes[1].number_of_sections = 1;
+        data->direct_line_nodes[1].sections[0] = 10000;
+        data->direct_line_section.node_indices[0] = 10000;
+        data->direct_line_section.node_indices[1] = 10001;
+        data->direct_line_section.min_speed[0] = 0;
+        data->direct_line_section.min_speed[1] = 0;
+        data->direct_line_section.max_speed[0] = 255;
+        data->direct_line_section.max_speed[1] = 255;
+        data->direct_line_section.width = 0.5f;
+        data->direct_line_section.type = ePST_normal;
+        data->start_backup_time = 0;
+        data->time_of_next_visibility_check = 0;
+        data->time_pursuee_last_visible = 0;
+        data->time_last_twatted_em = 0;
+        data->time_last_away_from_pursuee = gTime_stamp_for_this_munging;
+        data->state = ePCS_what_now;
+        return;
+
+    case ePOC_run:
+        break;
+
+    default:
+        return;
+    }
+
+    if (((tU16)car->car_ID >> 8) == 3 && pOpponent_spec->distance_from_home > gOppo_pursuit_precinct_distance) {
+        DoNotDprintf_opponent("%s: Completing pursuit objective because I'm out of my precinct", car->driver_name);
+        NewObjective(pOpponent_spec, eOOT_return_to_start);
+        return;
+    }
+
+    data->direct_line_section.length = MAX(pOpponent_spec->player_to_oppo_d, gOppo_pursuit_near_distance);
+    if (pOpponent_spec->player_to_oppo_d > gOppo_pursuit_near_distance) {
+        data->time_last_away_from_pursuee = gTime_stamp_for_this_munging;
+    }
+
+    if (pOpponent_spec->field_0xb4 != 3 && gOpponents[pOpponent_spec->index].psyche.grudge_against_player < 15) {
+        DoNotDprintf_opponent("%s: Completing pursuit objective because I'm happy now", car->driver_name);
+        ObjectiveComplete(pOpponent_spec);
+        return;
+    }
+
+    our_pos = &car->car_master_actor->t.t.translate.t;
+    their_pos = &data->pursuee->car_master_actor->t.t.translate.t;
+
+    if (data->state != ePCS_backing_up) {
+        if (gTime_stamp_for_this_munging > data->time_last_twatted_em + 1000
+                && gTime_stamp_for_this_munging < data->time_last_twatted_em + 3000
+                && BrVector3Length(&data->pursuee->collision_info->v) < gOppo_pursuit_stationary_speed) {
+            DoNotDprintf_opponent("%s: Backing up because we're 'stationary' after colliding with pursuee", car->driver_name);
+            data->start_backup_time = gTime_stamp_for_this_munging;
+            data->state = ePCS_backing_up;
+        } else if (gTime_stamp_for_this_munging > data->time_last_away_from_pursuee + 7000
+                && gTime_stamp_for_this_munging > data->time_last_twatted_em + 7000
+                && gTime_stamp_for_this_munging > data->start_backup_time + 10000) {
+            DoNotDprintf_opponent("%s: Backing up because we're too close to pursuee without having twatted him", car->driver_name);
+            data->start_backup_time = gTime_stamp_for_this_munging;
+            data->state = ePCS_backing_up;
+        } else {
+            if (pOpponent_spec->cheating) {
+                if (pOpponent_spec->player_to_oppo_d < gOppo_pursuit_cheat_distance && PointVisibleFromHere(their_pos, our_pos)) {
+                    data->time_pursuee_last_visible = gTime_stamp_for_this_munging;
+                } else {
+                    data->time_pursuee_last_visible = 0;
+                }
+            } else if (pOpponent_spec->player_in_view_now
+                    || (gTime_stamp_for_this_munging > data->time_of_next_visibility_check
+                        && pOpponent_spec->player_to_oppo_d < gOppo_pursuit_sight_distance
+                        && PointVisibleFromHere(their_pos, our_pos))) {
+                data->time_pursuee_last_visible = gTime_stamp_for_this_munging;
+                data->time_of_next_visibility_check = gTime_stamp_for_this_munging + 900;
+            }
+
+            if (gTime_stamp_for_this_munging < data->time_pursuee_last_visible + 3000) {
+                if (data->state != ePCS_following_line_of_sight) {
+                    DoNotDprintf_opponent("%s: Commencing ePCS_following_line_of_sight state", car->driver_name);
+                    data->state = ePCS_following_line_of_sight;
+                    sprintf(str, "%s: I've spotted you!", car->driver_name);
+                    ProcessFollowPath(pOpponent_spec, ePOC_start, 1, 1, 0);
+                }
+            } else {
+                if (data->pursuee->my_trail.number_of_nodes < 2) {
+                    DoNotDprintf_opponent("%s: Giving up pursuit - not visible & no trail yet", car->driver_name);
+                    NewObjective(pOpponent_spec, eOOT_get_near_player);
+                    return;
+                }
+                if (data->state != ePCS_following_trail) {
+                    section_no = FindNearestGeneralSection(data->pursuee, our_pos, &section_v, &intersect, &distance);
+                    data->state = ePCS_following_trail;
+                    if (distance > gOppo_pursuit_trail_distance || section_no == -1) {
+                        DoNotDprintf_opponent("%s: Giving up pursuit - not visible & trail ain't close enough (%f)", car->driver_name, (double)distance);
+                        NewObjective(pOpponent_spec, eOOT_get_near_player);
+                        return;
+                    }
+                    DoNotDprintf_opponent("%s: Commencing ePCS_following_trail state", car->driver_name);
+                    pOpponent_spec->follow_path_data.section_no = section_no;
+                    ProcessFollowPath(pOpponent_spec, ePOC_start, 1, 0, 0);
+                }
+            }
+        }
+    }
+
+    switch (data->state) {
+    case ePCS_backing_up:
+        if (gTime_stamp_for_this_munging > data->start_backup_time + 2200) {
+            car->acc_force = 0.f;
+            car->brake_force = car->collision_info->M * gOppo_pursuit_reverse_brake;
+            if (gTime_stamp_for_this_munging > data->start_backup_time + 3000) {
+                car->brake_force = 0.f;
+                data->state = ePCS_what_now;
+                DoNotDprintf_opponent("%s: Finished backing up.", car->driver_name);
+            }
+        } else {
+            car->curvature = 0.f;
+            car->brake_force = 0.f;
+            car->acc_force = car->collision_info->M * gOppo_pursuit_reverse_acceleration;
+        }
+        break;
+
+    case ePCS_following_line_of_sight:
+        BrVector3Copy(&data->direct_line_nodes[0].pos, our_pos);
+        BrVector3Sub(&wank, their_pos, our_pos);
+        d = BrVector3Length(&wank);
+        BrVector3Sub(&wank, &data->pursuee->collision_info->v, &car->collision_info->v);
+        s = BrVector3Length(&wank);
+        if (s < gOppo_pursuit_one) {
+            t = 0.f;
+        } else {
+            t = d / s * gOppo_pursuit_velocity_scale;
+        }
+        BrVector3Scale(&data->direct_line_nodes[1].pos, &data->pursuee->collision_info->v, t);
+        BrVector3Accumulate(&data->direct_line_nodes[1].pos, their_pos);
+        ProcessFollowPath(pOpponent_spec, ePOC_run, 1, 1, d < gOppo_pursuit_minimum_velocity_ratio);
+        break;
+
+    case ePCS_following_trail:
+        if (data->pursuee->my_trail.nodes_shifted_this_frame) {
+            if (pOpponent_spec->follow_path_data.section_no > 15000) {
+                pOpponent_spec->follow_path_data.section_no--;
+            } else {
+                data->state = ePCS_following_trail;
+                section_no = FindNearestGeneralSection(data->pursuee, our_pos, &section_v, &intersect, &distance);
+                DoNotDprintf_opponent("%s: Trail got away; found new trail section %d", car->driver_name, section_no);
+                if (section_no == -1 || distance > gOppo_pursuit_trail_distance || !PointVisibleFromHere(&intersect, our_pos)) {
+                    DoNotDprintf_opponent("%s: ...which unfortunately is too far away (%fBRU) or not visible - end of pursuit", car->driver_name, (double)distance);
+                    NewObjective(pOpponent_spec, eOOT_get_near_player);
+                    return;
+                }
+                pOpponent_spec->follow_path_data.section_no = section_no;
+                ProcessFollowPath(pOpponent_spec, ePOC_start, 1, 0, 0);
+            }
+            DoNotDprintf_opponent("%s: Following re-jobbied section %d/%d", car->driver_name,
+                pOpponent_spec->follow_path_data.section_no, data->pursuee->my_trail.number_of_nodes - 1);
+        }
+        sprintf(str, "%s: Trail section %d/%d", car->driver_name,
+            pOpponent_spec->follow_path_data.section_no, data->pursuee->my_trail.number_of_nodes - 1);
+        res = ProcessFollowPath(pOpponent_spec, ePOC_run, 1, 0, 0);
+        if (res == eFPR_given_up || res == eFPR_end_of_path) {
+            NewObjective(pOpponent_spec, eOOT_get_near_player);
+        }
+        break;
+
+    case ePCS_what_now:
+#if defined(CARPOCALYPSE2_FIX_BUGS)
+        /* The original drops into the debugger here, which is a hard trap
+         * (SIGTRAP) on a release build without one attached. */
+        dr_dprintf("ERROR: what_now state called in ProcessPursueAndTwat()");
+#else
+        PDEnterDebugger("ERROR: what_now state called in ProcessPursueAndTwat()");
+#endif
+        break;
+
+    default:
+        break;
+    }
 #else
     __asm {
             sub esp, 0x148
@@ -3789,94 +3985,84 @@ void C2_NAKED C2_HOOK_FASTCALL RebuildActiveCarList(void) {
 // FUNCTION: CARMA2_HW 0x004ae380
 void C2_NAKED C2_HOOK_FASTCALL SetInitialCopPositions(void) {
 #ifndef CARPOCALYPSE2_MATCHING
+    /* Rewritten with field names: the earlier version walked the cop specs as
+     * an array of 32-bit words at their x86 offsets, which wrote all over the
+     * wrong fields (and truncated the car_spec pointers) on 64-bit builds. */
     int i;
-    tU32 time_stamp;
-    volatile tU32* pCop_fields;
-    volatile tU32* pStart_words;
+    tU32 stun_end;
+    tOpponent_spec* cop;
+    tCar_spec* car;
 
-    i = 0;
     gNumber_of_cops_before_faffage = gProgram_state.AI_vehicles.number_of_cops;
     gDefinite_no_cop_pursuit_speed = 17.8788f;
     gCop_pursuit_speed_value_00691730 = 44.697f;
     gCop_pursuit_speed_percentage_multiplier = 3.7288110256195068359375f;
 
-    /* pCop_fields starts at stun_time_ends; its relative words address the full tOpponent_spec. */
-    if (gProgram_state.AI_vehicles.number_of_cops > 0) {
-        pCop_fields = (volatile tU32*)&gProgram_state.AI_vehicles.cops[0].stun_time_ends;
-        pStart_words = (tU32*)&gProgram_state.AI_vehicles.cop_start_points[0].v[1];
-        do {
-            PossibleService();
-            ((tCar_spec*)pCop_fields[-0x15])->car_ID = i + 0x300;
-            pCop_fields[-0x17] = 0x62;
-            time_stamp = gTime_stamp_for_this_munging;
-            pCop_fields[4] = time_stamp;
-            pCop_fields[5] = time_stamp;
-            pCop_fields[2] = time_stamp;
-            pCop_fields[3] = 0;
-            pCop_fields[0] = 0;
-            pCop_fields[1] = IRandomBetween(0, 900) + 5000 + gTime_stamp_for_this_munging;
-            pCop_fields[-4] = gTime_stamp_for_this_munging + 500;
-            *(volatile tU32*)&pCop_fields[0x15] = (*(volatile tU32*)&pCop_fields[0x15] & 0xfffff7c9) | 8;
-            *(tU16*)&pCop_fields[7] = 0xffff;
-            pCop_fields[8] = 0;
-            *(volatile tU32*)&pCop_fields[0x15] |= 1;
-            pCop_fields[-0x16] = 0;
-            *(volatile tU32*)&pCop_fields[0x15] &= 0xfffff8ff;
-            /* The original pointer walk writes this value into opponents[i].nastiness. */
-            *(volatile float*)&pCop_fields[-0xc62] = (((gCurrent_race.race_spec->opponent_nastiness_level - (float)gProgram_state.skill_level * gCop_nastiness_skill_adjustment) - gCop_nastiness_bias) * gCop_nastiness_divisor) * gOpponent_nastyness_frigger;
-            pCop_fields[-0x10] = pStart_words[-1];
-            pCop_fields[-0xf] = pStart_words[0];
-            pCop_fields[-0xe] = pStart_words[1];
-            pCop_fields[-0xd] = pStart_words[0x1d];
-            pCop_fields[-0xc] = pStart_words[0x1e];
-            pCop_fields[-0xb] = pStart_words[0x1f];
-            pCop_fields[-10] = 0;
-            pCop_fields[-9] = 0;
-            pCop_fields[-8] = 0;
-            gViewable_car_list[gNum_viewable_cars] = (tCar_spec*)pCop_fields[-0x15];
-            gNum_viewable_cars++;
-            ((tCar_spec*)pCop_fields[-0x15])->last_person_to_hit_us = NULL;
-            ((tCar_spec*)pCop_fields[-0x15])->last_person_we_hit = NULL;
-            ((tCar_spec*)pCop_fields[-0x15])->last_collision_time = 0;
-            ((tCar_spec*)pCop_fields[-0x15])->field_0x1548 = 0;
-            ((tCar_spec*)pCop_fields[-0x15])->no_of_processes_recording_my_trail = 0;
-            ((tCar_spec*)pCop_fields[-0x15])->grudge_raised_recently = 1;
-            gOpponents[pCop_fields[-0x17]].psyche.grudge_against_player = 10;
-            ((tCar_spec*)pCop_fields[-0x15])->acc_force = 0.f;
-            ((tCar_spec*)pCop_fields[-0x15])->brake_force = 0.f;
-            ((tCar_spec*)pCop_fields[-0x15])->curvature = 0.f;
-            time_stamp = gTime_stamp_for_this_munging + 0x0fffffff;
-            if (pCop_fields[0] > time_stamp) {
-                time_stamp = pCop_fields[0];
-            }
-            pCop_fields[0] = time_stamp;
-            i++;
-            pStart_words += 3;
-            pCop_fields += 0x69;
-        } while (i < gProgram_state.AI_vehicles.number_of_cops);
+    for (i = 0; i < gProgram_state.AI_vehicles.number_of_cops; i++) {
+        PossibleService();
+        cop = &gProgram_state.AI_vehicles.cops[i];
+        car = cop->car_spec;
+        car->car_ID = i + 0x300;
+        cop->index = 98;
+        cop->time_last_processed = gTime_stamp_for_this_munging;
+        cop->time_this_objective_started = gTime_stamp_for_this_munging;
+        cop->last_moved_ok = gTime_stamp_for_this_munging;
+        cop->last_in_view = 0;
+        cop->stun_time_ends = 0;
+        cop->next_player_visibility_check = IRandomBetween(0, 900) + 5000 + gTime_stamp_for_this_munging;
+        cop->next_out_of_world_check = gTime_stamp_for_this_munging + 500;
+        cop->finished_for_this_race = 0;
+        cop->knackeredness_detected = 0;
+        cop->pursue_from_start = 0;
+        cop->cheating = 0;
+        cop->murder_reported = 0;
+        cop->physics_me = 1;
+        cop->players_section_when_last_calced_full_path = -1;
+        cop->nnext_sections = 0;
+        cop->new_objective_required = 1;
+        cop->current_objective = eOOT_none;
+        cop->has_moved_at_some_point = 0;
+        cop->player_in_view_now = 0;
+        cop->acknowledged_piv = 0;
+#if defined(CARPOCALYPSE2_FIX_BUGS)
+        cop->nastiness =
+#else
+        /* The original writes the cop's nastiness into the racer's slot. */
+        gProgram_state.AI_vehicles.opponents[i].nastiness =
+#endif
+            (float)(((gCurrent_race.race_spec->opponent_nastiness_level - (double)gProgram_state.skill_level * gCop_nastiness_skill_adjustment) - gCop_nastiness_bias) * gCop_nastiness_divisor) * gOpponent_nastyness_frigger;
+        BrVector3Copy(&cop->start_pos, &gProgram_state.AI_vehicles.cop_start_points[i]);
+        BrVector3Copy(&cop->start_direction, &gProgram_state.AI_vehicles.cop_start_vectors[i]);
+        BrVector3Set(&cop->pos_last_frame, 0.f, 0.f, 0.f);
+        gViewable_car_list[gNum_viewable_cars] = car;
+        gNum_viewable_cars++;
+        car->last_person_to_hit_us = NULL;
+        car->last_person_we_hit = NULL;
+        car->last_collision_time = 0;
+        car->field_0x1548 = 0;
+        car->no_of_processes_recording_my_trail = 0;
+        car->grudge_raised_recently = 1;
+        gOpponents[cop->index].psyche.grudge_against_player = 10;
+        /* StunTheBugger(), inlined */
+        car->acc_force = 0.f;
+        car->brake_force = 0.f;
+        car->curvature = 0.f;
+        stun_end = gTime_stamp_for_this_munging + 0x0fffffff;
+        if (cop->stun_time_ends > stun_end) {
+            stun_end = cop->stun_time_ends;
+        }
+        cop->stun_time_ends = stun_end;
     }
 
-    i = 0;
-    pCop_fields = (volatile tU32*)&gProgram_state.AI_vehicles.cops[0].car_spec;
-    pStart_words = (tU32*)&gProgram_state.AI_vehicles.cop_start_points[0].v[1];
-second_cop_loop:
-    if (i >= *(volatile int*)&gNumber_of_cops_before_faffage) {
-        goto done;
+    for (i = 0; i < gNumber_of_cops_before_faffage; i++) {
+        PossibleService();
+        cop = &gProgram_state.AI_vehicles.cops[i];
+        BrVector3Copy(&cop->car_spec->car_master_actor->t.t.translate.t, &gProgram_state.AI_vehicles.cop_start_points[i]);
+        PointActorAlongThisBloodyVector(cop->car_spec->car_master_actor, &gProgram_state.AI_vehicles.cop_start_vectors[i]);
+        cop->physics_me = 0;
+        RematerialiseOpponent(cop, 0.f);
+        InitCarSkidStuff(cop->car_spec);
     }
-    PossibleService();
-    *(tU32*)&((tCar_spec*)pCop_fields[0])->car_master_actor->t.t.translate.t.v[0] = pStart_words[-1];
-    *(tU32*)&((tCar_spec*)pCop_fields[0])->car_master_actor->t.t.translate.t.v[1] = pStart_words[0];
-    *(tU32*)&((tCar_spec*)pCop_fields[0])->car_master_actor->t.t.translate.t.v[2] = pStart_words[1];
-    PointActorAlongThisBloodyVector(((tCar_spec*)pCop_fields[0])->car_master_actor, (br_vector3*)(pStart_words + 0x1d));
-    pCop_fields[0x2a] &= 0xfffffff7;
-    RematerialiseOpponent((tOpponent_spec*)&pCop_fields[-2], 0.f);
-    InitCarSkidStuff((tCar_spec*)pCop_fields[0]);
-    i++;
-    pStart_words += 3;
-    pCop_fields += 0x69;
-    goto second_cop_loop;
-done:
-    return;
 #else
     __asm {
             mov eax, dword ptr [gProgram_state+0x1c24]
@@ -12181,8 +12367,41 @@ void C2_NAKED C2_HOOK_FASTCALL TopUpRandomRoute(tOpponent_spec* pOpponent_spec, 
 // FUNCTION: CARMA2_HW 0x004ac890
 void C2_NAKED C2_HOOK_FASTCALL ProcessGetNearPlayer(tOpponent_spec* pOpponent_spec, tProcess_objective_command pCommand) {
 #ifndef CARPOCALYPSE2_MATCHING
+    tFollow_path_result res;
 
-    NOT_IMPLEMENTED();
+    switch (pCommand) {
+    case ePOC_start:
+        DoNotDprintf_opponent("%s: ProcessGetNearPlayer() - new objective started", pOpponent_spec->car_spec->driver_name);
+        NewCalcGetNearPlayerRoute(pOpponent_spec, &gProgram_state.current_car, 1);
+        ProcessFollowPath(pOpponent_spec, ePOC_start, 0, 0, 0);
+        break;
+
+    case ePOC_run:
+        if (((tU16)pOpponent_spec->car_spec->car_ID >> 8) == 3 && pOpponent_spec->distance_from_home > gOppo_pursuit_precinct_distance) {
+            DoNotDprintf_opponent("%s: Completing get_near objective because I'm out of my precinct", pOpponent_spec->car_spec->driver_name);
+            NewObjective(pOpponent_spec, eOOT_return_to_start);
+            return;
+        }
+        if (pOpponent_spec->follow_path_data.section_no > 20000) {
+            ShiftOpponentsProjectedRoute(pOpponent_spec, pOpponent_spec->follow_path_data.section_no - 20000);
+            pOpponent_spec->follow_path_data.section_no = 20000;
+        }
+        if (pOpponent_spec->nnext_sections <= 10) {
+            NewCalcGetNearPlayerRoute(pOpponent_spec, &gProgram_state.current_car, 0);
+        }
+        res = ProcessFollowPath(pOpponent_spec, ePOC_run, 0, 0, 0);
+        if (res == eFPR_given_up) {
+            NewObjective(pOpponent_spec, eOOT_pursue_and_twat, &gProgram_state.current_car);
+        } else if (res == eFPR_end_of_path) {
+            DoNotDprintf_opponent("%s: Restarting get_near_player route because ran out of path!", pOpponent_spec->car_spec->driver_name);
+            NewCalcGetNearPlayerRoute(pOpponent_spec, &gProgram_state.current_car, 1);
+            ProcessFollowPath(pOpponent_spec, ePOC_start, 0, 0, 0);
+        }
+        break;
+
+    default:
+        break;
+    }
 #else
     __asm {
             mov eax, edx
@@ -12642,9 +12861,180 @@ void C2_NAKED C2_HOOK_FASTCALL ProcessLevitate(tOpponent_spec* pOpponent_spec, t
 // FUNCTION: CARMA2_HW 0x004a87a0
 int C2_NAKED C2_HOOK_FASTCALL RematerialiseOpponent(tOpponent_spec* pOpponent_spec, br_scalar pSpeed) {
 #ifndef CARPOCALYPSE2_MATCHING
+    tCar_spec* car;
+    tPhysics_object* phys;
+    br_actor* actor;
+    br_matrix34* mat;
+    br_matrix34 original_mat;
+    br_vector3 a;
+    br_vector3 b;
+    br_vector3 norm;
+    br_vector3 norm2;
+    br_vector3 displacement;
+    br_vector3 direction_v;
+    br_vector3 sensible_tmp;
+    br_scalar dist;
+    br_scalar dist2;
+    br_scalar ts;
+    br_scalar len;
+    br_scalar scale;
+    br_angle theta;
+    int this_total;
+    int massage_count;
+    int i;
+    int j;
+    int sensible_place;
+    int keep_trying;
 
-    NOT_IMPLEMENTED();
-    return 0;
+    car = pOpponent_spec->car_spec;
+    this_total = 0;
+    massage_count = 0;
+    mat = &car->car_master_actor->t.t.mat;
+    theta = (br_angle)(0x3ffc - (int)(atan2(mat->m[2][2], mat->m[2][0]) * DAT_0058a4a8));
+
+    if (pOpponent_spec->physics_me) {
+        DoNotDprintf_opponent("%s: Actually, we're already materialised", car->driver_name);
+        return 1;
+    }
+    gRematerialisation_count++;
+    BrMatrix34Copy(&original_mat, mat);
+    car->collision_info->flags |= 0x100;
+    TurnOpponentPhysicsOn(pOpponent_spec);
+    gActive_car_list_rebuild_required = 1;
+    RebuildActiveCarList();
+
+    do {
+        phys = car->collision_info;
+        gRematerialisation_extra_attempts++;
+        this_total++;
+
+        BrVector3Scale((br_vector3*)mat->m[3], (br_vector3*)mat->m[3], (br_scalar)DAT_0058a4b0);
+        BrVector3Copy(&b, (br_vector3*)mat->m[3]);
+        BrMatrix34RotateY(mat, theta);
+        BrVector3Copy((br_vector3*)mat->m[3], &b);
+
+        BrVector3SetFloat(&b, 0.f, -100.f, 0.f);
+        BrVector3Copy(&a, (br_vector3*)mat->m[3]);
+        a.v[1] -= DAT_0058a4b8;
+        FUN_0041e360(&a, &b, &norm, &dist);
+        a.v[1] -= DAT_0058a4bc;
+        FUN_0041e360(&a, &b, &norm2, &dist2);
+        if (dist2 <= gOppo_pursuit_one) {
+            BrVector3SetFloat(&b, 0.f, -5.01f, 0.f);
+            a.v[1] -= DAT_0058a47c;
+            for (i = 0; i < 20; i++) {
+                a.v[1] -= DAT_0058a4c0;
+                FUN_0041e360(&a, &b, &norm2, &dist2);
+                if (dist2 <= gOppo_pursuit_one) {
+                    break;
+                }
+            }
+            dist2 = dist2 * DAT_0058a4c4 - (br_scalar)(i + 1) * DAT_0058a4c8;
+        }
+        if (dist2 < dist) {
+            dist = -dist2;
+            BrVector3Copy(&norm, &norm2);
+        }
+        if (fabsf(dist) <= gOppo_pursuit_one) {
+            mat->m[3][1] -= dist * DAT_0058a47c - gOppo_pursuit_minimum_velocity_ratio;
+            ts = BrVector3Dot((br_vector3*)mat->m[2], &norm);
+            BrMatrix34PreRotateX(mat, (br_angle)(int)(asin(ts) * DAT_0058a4a8));
+            ts = BrVector3Dot((br_vector3*)mat->m[0], &norm);
+            BrMatrix34PreRotateZ(mat, (br_angle)(int)(asin(ts) * DAT_0058a4d0));
+        }
+
+        BrVector3Negate(&car->direction, (br_vector3*)mat->m[2]);
+        BrMatrix34ApplyP(&car->pos, &car->centre_of_mass_world_scale, mat);
+        BrVector3Scale(&car->pos, &car->pos, DAT_0058a4d8);
+        BrVector3Scale((br_vector3*)mat->m[3], (br_vector3*)mat->m[3], (br_scalar)DAT_0058a4e0);
+
+        BrVector3Negate(&phys->v, (br_vector3*)car->car_master_actor->t.t.mat.m[2]);
+        len = BrVector3Length(&phys->v);
+        if (len > DAT_0058a4e8) {
+            BrVector3Scale(&phys->v, &phys->v, (br_scalar)(DAT_0058a4a0 / len));
+        } else {
+            BrVector3Set(&phys->v, 1.f, 0.f, 0.f);
+        }
+        scale = DAT_0058a4ec < pSpeed ? DAT_0058a4ec : pSpeed;
+        BrVector3Scale(&phys->v, &phys->v, scale);
+        BrVector3Set(&phys->omega, 0.f, 0.f, 0.f);
+        car->curvature = 0.f;
+        BrMatrix34Copy(&phys->transform_matrix, mat);
+        BrMatrix34Copy(&car->old_frame_mat, mat);
+        for (j = 0; j < (int)CARPOCALYPSE2_ASIZE(car->oldd); j++) {
+            car->oldd[j] = car->ride_height;
+        }
+        car->gear = 0;
+        car->revs = 0.f;
+        car->traction_control = 1;
+        BrMatrix34ApplyP(&car->pos, &car->centre_of_mass_world_scale, mat);
+        BrVector3Scale(&car->pos, &car->pos, DAT_0058a4d8);
+        /* Same as the original (and Carmageddon 1): direction from the
+         * translation row; the physics recomputes it next frame. */
+        BrVector3Negate(&car->direction, (br_vector3*)phys->transform_matrix.m[3]);
+        phys->box_face_ref = gFace_num__car - 2;
+        phys->disable_move_rotate = 0;
+
+        sensible_place = TestForCarInSensiblePlace(car, &sensible_tmp);
+        keep_trying = 0;
+        if (!sensible_place) {
+            BrMatrix34Copy(mat, &original_mat);
+            /* MassageOpponentPosition(), inlined */
+            actor = car->car_master_actor;
+            if (massage_count <= 22) {
+                keep_trying = 1;
+                if (massage_count > 20) {
+                    actor->t.t.translate.t.v[1] += (br_scalar)(massage_count - 20) * 2.f;
+                } else {
+                    BrVector3Negate(&direction_v, (br_vector3*)actor->t.t.mat.m[2]);
+                    if (abs(massage_count) % 4 < 2) {
+                        BrVector3Copy(&displacement, &direction_v);
+                        scale = (br_scalar)(massage_count / 4) * gOppo_pursuit_velocity_scale;
+                    } else {
+                        BrVector3Set(&displacement, direction_v.v[2], 0.f, -direction_v.v[0]);
+                        scale = (br_scalar)(massage_count / 4) * DAT_0058a4f0;
+                    }
+                    len = BrVector3Length(&displacement);
+                    if (len > DAT_0058a4e8) {
+                        BrVector3Scale(&displacement, &displacement, (br_scalar)(DAT_0058a4a0 / len));
+                    } else {
+                        BrVector3Set(&displacement, 1.f, 0.f, 0.f);
+                    }
+                    BrVector3Scale(&displacement, &displacement, scale);
+                    if (massage_count % 2 != 0) {
+                        BrVector3Negate(&displacement, &displacement);
+                    }
+                    BrVector3Accumulate(&actor->t.t.translate.t, &displacement);
+                }
+            }
+            massage_count++;
+        }
+    } while (keep_trying);
+
+    gRematerialisation_extra_attempts--;
+    this_total--;
+    if (sensible_place) {
+        DoNotDprintf_opponent("%s: Rematerialised (took %d attempts, orig. pos. (%7.3f,%7.3f,%7.3f), actual pos. (%7.3f,%7.3f,%7.3f))",
+            car->driver_name, this_total + 1,
+            (double)original_mat.m[3][0], (double)original_mat.m[3][1], (double)original_mat.m[3][2],
+            (double)mat->m[3][0], (double)mat->m[3][1], (double)mat->m[3][2]);
+    }
+    if (this_total > gRematerialisation_max_extra_attempts) {
+        gRematerialisation_max_extra_attempts = this_total;
+    }
+    if (gRematerialisation_extra_attempts != 0) {
+        DoNotDprintf_opponent("MassageOpponentPosition() called an avg of %.1f times (max %d) per ReMaterialisation",
+            (double)gRematerialisation_extra_attempts / gRematerialisation_count, gRematerialisation_max_extra_attempts);
+    }
+    if (!sensible_place) {
+        TurnOpponentPhysicsOff(pOpponent_spec);
+        gActive_car_list_rebuild_required = 1;
+        RebuildActiveCarList();
+        TeleportOpponentToNearestSafeLocation(pOpponent_spec);
+        return 1;
+    }
+    ResetCarSpecialVolume(car->collision_info);
+    return 1;
 #else
     __asm {
             sub esp, 0x90

@@ -1,4 +1,5 @@
 #include "actsupt.h"
+#include <stdio.h>
 
 #include "dbsetup.h"
 #include "enables.h"
@@ -229,6 +230,20 @@ void C2_HOOK_STDCALL RenumberActor(br_actor* a, int d) {
 br_actor* C2_HOOK_CDECL BrActorAdd(br_actor* parent, br_actor* a) {
     br_actor* ac;
 
+#if defined(CARPOCALYPSE2_FIX_BUGS)
+    /* An actor added while still linked to a parent corrupts both sibling lists
+     * (cycle -> endless loop in ray picks / rendering). Unlink it first and report. */
+    if (a->parent != NULL) {
+        static int reported;
+        if (reported < 8) {
+            reported++;
+            fprintf(stderr, "BrActorAdd: actor %p '%s' still linked to %p (caller %p, BrActorAdd at %p)\n",
+                (void*)a, a->identifier != NULL ? a->identifier : "?", (void*)a->parent,
+                __builtin_return_address(0), (void*)BrActorAdd);
+        }
+        BrActorRemove(a);
+    }
+#endif
     BrSimpleAddHead((br_simple_list*)&parent->children, (br_simple_node*)a);
     a->parent = parent;
 

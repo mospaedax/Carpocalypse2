@@ -2097,8 +2097,11 @@ void C2_NAKED C2_HOOK_FASTCALL CreatePolyFont(const char* pName, int pSize, int 
         PathCat(s, s, s2);
 #ifndef CARPOCALYPSE2_MATCHING
         {
-            static tPolyPixSet* poly_ps;
-            if (poly_ps == NULL) poly_ps = PolyPixGet(the_path);
+            /* Per font: PolyPixGet() caches by path. A function-level static
+             * here froze the first font's glyph set, so every font loaded
+             * later was built from another font's glyphs (blocky "unlit"
+             * menu items). */
+            tPolyPixSet* poly_ps = PolyPixGet(the_path);
             map = PolyPixGetGlyphMap(poly_ps, ascii);
         }
         if (map == NULL)
@@ -2146,7 +2149,10 @@ void C2_NAKED C2_HOOK_FASTCALL CreatePolyFont(const char* pName, int pSize, int 
                             if (r > 255) r = 255;
                             if (g > 255) g = 255;
                             if (b > 255) b = 255;
-                            v = (tU16)(0xF000 | ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4));
+                            /* Keep the glyph's own alpha: the "unlit" fonts
+                             * are soft glows (mostly alpha 1..11); forcing it
+                             * opaque turned them into solid blocks. */
+                            v = (tU16)((v & 0xF000) | ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4));
                             *(tU16*)((char*)map->pixels + py * map->row_bytes + px * 2) = v;
                         }
                     }

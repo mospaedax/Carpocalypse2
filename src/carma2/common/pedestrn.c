@@ -11102,6 +11102,17 @@ void C2_HOOK_FASTCALL MungePedHeadAnim(tPedestrian* pPed, tU32 pTime) {
     }
 }
 
+#if defined(CARPOCALYPSE2_FIX_BUGS)
+/* GetBoneMatrixPtr() on a bone whose actor is gone (limb torn off) points
+ * into a NULL actor; MakeEmBleed crashed on that when hitting pedestrians. */
+static int BoneMatrixAvailable(tPed_character_instance* pCharacter, int pBone_index) {
+    if (pCharacter->field_0x4 < 0 || pCharacter->field_0xe8 != NULL) {
+        return 1;
+    }
+    return pCharacter->personality->form->actor_sets[pCharacter->field_0x4].actors[pBone_index] != NULL;
+}
+#endif
+
 void C2_HOOK_FASTCALL MakeEmBleed(tPedestrian* pPed, tU32 pTime) {
     // GLOBAL: CARMA2_HW 0x006a0428
     static tU32 last_bleed_giblet_time;
@@ -11133,6 +11144,11 @@ void C2_HOOK_FASTCALL MakeEmBleed(tPedestrian* pPed, tU32 pTime) {
                 int other_bone_index;
 
                 object = pPed->character->personality->form->boned_physicing[pPed->character->field_0x6].collision_infos[i];
+#if defined(CARPOCALYPSE2_FIX_BUGS)
+                if (object == NULL) {
+                    continue;
+                }
+#endif
                 if (pPed->field_0x0c->field_0x23[i] < gPed_spurty_lumps_count && BrVector3Length(&object->v) == 0.f) {
                     pPed->field_0x0c->field_0x23[i] = 0;
                 } else {
@@ -11143,12 +11159,23 @@ void C2_HOOK_FASTCALL MakeEmBleed(tPedestrian* pPed, tU32 pTime) {
                         pPed->field_0x0c->field_0x23[i] -= gPed_spurty_lumps_count;
                     }
 
-                    bone_matrix = GetBoneMatrixPtr(pPed->character, i);
-                    BrVector3Copy(&bone_look, (br_vector3*)bone_matrix->m[0]);
-                    DoSpurt(bone_matrix, &pPed->character->personality->bones[i].field_0x20, &bone_look, &object->v);
+#if defined(CARPOCALYPSE2_FIX_BUGS)
+                    if (BoneMatrixAvailable(pPed->character, i))
+#endif
+                    {
+                        bone_matrix = GetBoneMatrixPtr(pPed->character, i);
+                        BrVector3Copy(&bone_look, (br_vector3*)bone_matrix->m[0]);
+                        DoSpurt(bone_matrix, &pPed->character->personality->bones[i].field_0x20, &bone_look, &object->v);
+                    }
                 }
-                other_bone_index = pPed->character->personality->form->bones[0].indices[i];
-                if (pPed->character->field_0xc & gPow2_array[other_bone_index]) {
+                other_bone_index = pPed->character->personality->form->bones[i].indices[0]; /* FIX: was bones[0].indices[i] (retail 0x4d5272: bones + i*0x34 + 0x28) */
+                if ((pPed->character->field_0xc & gPow2_array[other_bone_index])
+#if defined(CARPOCALYPSE2_FIX_BUGS)
+                        /* Crashed when hitting pedestrians: the neighbouring
+                         * bone can have no physics object. */
+                        && pPed->character->personality->form[0].boned_physicing[pPed->character->field_0x6].collision_infos[other_bone_index] != NULL
+#endif
+                        ) {
                     bone_v = &pPed->character->personality->form[0].boned_physicing[pPed->character->field_0x6].collision_infos[other_bone_index]->v;
                     if (pPed->field_0x0c->field_0x23[i] == 0) {
                         continue;
@@ -11156,7 +11183,11 @@ void C2_HOOK_FASTCALL MakeEmBleed(tPedestrian* pPed, tU32 pTime) {
                 } else {
                     bone_v = &pPed->character->field_0xd8;
                 }
-                if (BrVector3LengthSquared(bone_v) != 0.f || pPed->field_0x0c->field_0x84 != 0) {
+                if ((BrVector3LengthSquared(bone_v) != 0.f || pPed->field_0x0c->field_0x84 != 0)
+#if defined(CARPOCALYPSE2_FIX_BUGS)
+                        && BoneMatrixAvailable(pPed->character, other_bone_index)
+#endif
+                        ) {
                     br_matrix34* other_bone_matrix;
                     br_vector3 other_bone_look;
 

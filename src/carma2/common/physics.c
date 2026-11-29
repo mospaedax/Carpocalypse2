@@ -78,6 +78,9 @@ const br_scalar gFLOAT_0058a420 = 78.5398f;
 #define PHYSICS_BUFFER_PART_SIZE 40000
 #define PHYSICS_BUFFER_OTHER_SIZE 50000
 #include "physics.h"
+#include "../platform/sdl3/orig_bridge.h"
+
+tCollision_shape_polyhedron_data* C2_HOOK_FASTCALL FUN_00421fd0(int pCount_points);
 
 // count
 
@@ -731,6 +734,7 @@ void C2_HOOK_FAKE_THISCALL RotateObjectFirstOrderRigid(tPhysics_object* pObject,
 
 // FUNCTION: CARMA2_HW 0x004c5b50
 int C2_HOOK_FASTCALL MatrixProcess(br_scalar* pR, br_scalar* pQ, int pDim) {
+    C2_ORIG_SWAP_RET(MatrixProcess, 0x004c5b50, int (__attribute__((fastcall)) *)(br_scalar* pR, br_scalar* pQ, int pDim), int, (pR, pQ, pDim))
     return FUN_004c5830((int)pR, pDim, (undefined4*)pQ);
 }
 
@@ -1685,6 +1689,7 @@ int C2_HOOK_FASTCALL PHILInit(void) {
 // FUNCTION: CARMA2_HW 0x004c4850
 void C2_NAKED C2_HOOK_FASTCALL FUN_004c4850(float* param_1, int param_2, int param_3, int param_4, float* param_5, int param_6) {
 #ifndef CARPOCALYPSE2_MATCHING
+    C2_ORIG_SWAP_VOID(FUN_004c4850, 0x004c4850, void (__attribute__((fastcall)) *)(float* param_1, int param_2, int param_3, int param_4, float* param_5, int param_6), (param_1, param_2, param_3, param_4, param_5, param_6))
     typedef unsigned char byte;
     typedef unsigned int uint;
   float local_190 [100];
@@ -2719,6 +2724,7 @@ void C2_NAKED C2_HOOK_FASTCALL FUN_004c4850(float* param_1, int param_2, int par
 // FUNCTION: CARMA2_HW 0x004c4f40
 void C2_NAKED C2_HOOK_FASTCALL FUN_004c4f40(void* pA, undefined4 pArg1, int pCount, void* pB, void* pTableArg) {
 #ifndef CARPOCALYPSE2_MATCHING
+    C2_ORIG_SWAP_VOID(FUN_004c4f40, 0x004c4f40, void (__attribute__((fastcall)) *)(void* pA, undefined4 pArg1, int pCount, void* pB, void* pTableArg), (pA, pArg1, pCount, pB, pTableArg))
     const tU8* pbVar1;
     float fVar2;
     float fVar3;
@@ -3132,6 +3138,7 @@ void C2_NAKED C2_HOOK_FASTCALL FUN_004c4f40(void* pA, undefined4 pArg1, int pCou
 // FUNCTION: CARMA2_HW 0x004c5220
 void C2_NAKED C2_HOOK_FASTCALL FUN_004c5220(int pParam1, int pParam2, undefined4 pArg1, undefined4* pArg2, int* pArg3, tU8* pArg4, int pArg5, int** pArg6, int pCount) {
 #ifndef CARPOCALYPSE2_MATCHING
+    C2_ORIG_SWAP_VOID(FUN_004c5220, 0x004c5220, void (__attribute__((fastcall)) *)(int pParam1, int pParam2, undefined4 pArg1, undefined4* pArg2, int* pArg3, tU8* pArg4, int pArg5, int** pArg6, int pCount), (pParam1, pParam2, pArg1, pArg2, pArg3, pArg4, pArg5, pArg6, pCount))
     int iVar2;
     int iVar3;
     int iVar5;
@@ -3392,7 +3399,7 @@ C2_NAKED tCollision_shape_polyhedron* C2_HOOK_FASTCALL AllocateShapePolyhedron(i
     C2_HOOK_BUG_ON(sizeof(tPolyhedron_edge_indexes) != 2);
     count_edges = (pCount_points - 2) * 3;
     result = BrMemAllocate(sizeof(tCollision_shape_polyhedron) + pCount_points * sizeof(br_vector3)
-        + count_edges * sizeof(tPolyhedron_edge_indexes) + (pCount_points - 2) * 2 * sizeof(br_vector4), (br_uint_8)pType);
+        + count_edges * sizeof(tPolyhedron_edge_indexes) + (pCount_points - 2) * 2 * sizeof(br_vector4) + 3, (br_uint_8)pType);
     raw_memory = (tU8*)result + sizeof(tCollision_shape_polyhedron);
 
     result->polyhedron.points = (br_vector3*)raw_memory;
@@ -3400,6 +3407,7 @@ C2_NAKED tCollision_shape_polyhedron* C2_HOOK_FASTCALL AllocateShapePolyhedron(i
 
     result->polyhedron.edges = (tPolyhedron_edge_indexes*)raw_memory;
     raw_memory += count_edges * sizeof(tPolyhedron_edge_indexes);
+    raw_memory = (tU8*)(((uintptr_t)raw_memory + 3) & ~(uintptr_t)3); /* ARM: aligned float loads */
 
     result->polyhedron.planes = (br_vector4*)raw_memory;
 
@@ -6939,8 +6947,9 @@ int C2_NAKED C2_HOOK_FASTCALL FUN_004222c0(int* pOut_point_count, int* pVertex_i
         pMin_point_count = pMax_point_count;
     }
 
-#ifdef __vita__
-    /* The retail compiler inlined the same packed allocation here. */
+#if 1
+    /* The retail compiler inlined the same packed allocation here; the shared
+     * helper keeps the planes aligned. */
     allocation_result = FUN_00421fd0(pMax_point_count);
     polyhedron = allocation_result;
 #else
@@ -7230,6 +7239,19 @@ void C2_HOOK_FASTCALL InternalPositionChildren(tPhysics_object *pParent, tPhysic
         pRoot = pParent;
     }
     for (; child != NULL; child = child->next) {
+#if defined(CARPOCALYPSE2_FIX_BUGS)
+        /* Crashed on the Thor after car-vs-car hits: a child (car part) whose
+         * joint is gone is still linked under its parent. Leave it in place. */
+        if (!(pParent->flags & 0x400) && child->physics_joint1 == NULL) {
+            static int logged;
+            if (!logged) {
+                logged = 1;
+                PDEnterDebugger("InternalPositionChildren: child without joint");
+            }
+            InternalPositionChildren(child, pRoot);
+            continue;
+        }
+#endif
         if (!(pParent->flags & 0x400)) {
             br_vector3 tv1;
             br_vector3 tv2;
@@ -10555,6 +10577,13 @@ void C2_HOOK_FASTCALL PhysicsAddObject(tPhysics_object* pParent, tPhysics_object
     C2_HOOK_STATIC_ASSERT_STRUCT_OFFSET(tPhysics_object, child, 0x224);
     C2_HOOK_STATIC_ASSERT_STRUCT_OFFSET(tPhysics_object, parent, 0x228);
 
+    if (pChild->physics_joint1 == NULL) { /* test log: who adds a jointless child? */
+        extern FILE* gC2_test_impact_log;
+        if (gC2_test_impact_log != NULL) {
+            fprintf(gC2_test_impact_log, "JOINTLESS child %p added by %p (parent %p)%c", (void*)pChild, __builtin_return_address(0), (void*)pParent, 10);
+            fflush(gC2_test_impact_log);
+        }
+    }
     pChild->next = pParent->child;
     pParent->child = pChild;
     pChild->parent = pParent;
@@ -10585,6 +10614,66 @@ tPhysics_object* C2_HOOK_FASTCALL PHILGetNextObject(tPhysics_object* pCollision_
  * which we approximate by applying the same integration to the whole subtree. */
 void C2_NAKED C2_HOOK_FAKE_THISCALL MoveJointedObject(tPhysics_object* pObject, undefined4 pArg2, float pDelta_time) {
 #ifndef CARPOCALYPSE2_MATCHING
+#if defined(C2_MJO_RETAIL)
+    /* Ported from the retail asm (0x004b7510); replaces the earlier approximation, which
+     * never called FUN_004b9650 (so field_0x230 joint bases stayed NULL) and moved jointed
+     * sub-trees rigidly instead of solving the joints (doors / flaps glitched). */
+    int n;
+    int count;
+    int size;
+    int i;
+    int* buf;
+    tU8* joints;
+    tPhysics_joint_data* ptrs[40];
+    float joint_data[100];
+    float joint_dt[96];
+
+    (void)pArg2;
+    n = FUN_004b9650(pObject, NULL);
+    if (n == 0) {
+        if (pObject->child != NULL) {
+            FUN_004b8ee0(pObject, 0, pDelta_time);
+            return;
+        }
+        pObject->actor->t.t.mat.m[3][0] += pObject->v.v[0] * pDelta_time;
+        pObject->actor->t.t.mat.m[3][1] += pObject->v.v[1] * pDelta_time;
+        pObject->actor->t.t.mat.m[3][2] += pObject->v.v[2] * pDelta_time;
+        RotateObject(pObject, 0, pDelta_time);
+        return;
+    }
+    size = (n + 0xc) * n * 8 + 0x1c;
+    buf = (int*)GetPhysicsScratchPointer(size);
+    IncreasePhysicsScratchPointer(size);
+    joints = (tU8*)buf + 0x1c;
+    buf[0] = n;
+    buf[1] = (int)(uintptr_t)joints;
+    buf[5] = (int)(uintptr_t)(joints + n * 0x60);
+    buf[6] = (int)(uintptr_t)(joints + n * 0x60 + n * n * 4);
+    count = FUN_004b8350(pObject, (tCollision_contact*)joints);
+    pObject->field_0x218 = (undefined4)(uintptr_t)buf;
+    if (count > (int)CARPOCALYPSE2_ASIZE(ptrs)) {
+        count = CARPOCALYPSE2_ASIZE(ptrs); /* FIX_BUGS: retail has a fixed 40-entry stack array */
+    }
+    for (i = 0; i < count; i++) {
+        ptrs[i] = (tPhysics_joint_data*)(joints + i * 0x60);
+    }
+    FUN_004bf490((int*)(uintptr_t)buf[6], count, (int*)ptrs, count);
+    FUN_004b77b0((int*)joint_data, (int*)ptrs, count);
+    FUN_004c53b0((float*)(uintptr_t)buf[6], (float*)(uintptr_t)buf[5], joint_data, joint_dt, count);
+    if (pDelta_time == gFLOAT_0058a768) {
+        return;
+    }
+    /* (retail sums PhysicsObjectsWeightedSquareSum before/after; values unused) */
+    for (i = 0; i < count; i++) {
+        FUN_004b7960(ptrs[i], joint_dt[i]);
+    }
+    if (pDelta_time <= gFLOAT_0058a768) {
+        return;
+    }
+    FUN_004b8ee0(pObject, 0, pDelta_time);
+#else
+    /* Earlier approximation (default until the retail port above is debugged:
+     * it causes intermittent hangs, see memory notes). */
     tPhysics_object* pChild;
 
     (void)pArg2;
@@ -10621,6 +10710,7 @@ void C2_NAKED C2_HOOK_FAKE_THISCALL MoveJointedObject(tPhysics_object* pObject, 
     for (pChild = pObject->child; pChild != NULL; pChild = pChild->next) {
         MoveJointedObject(pChild, 0, pDelta_time);
     }
+#endif
 #else
     __asm {
             sub esp, 0x3c8
@@ -11220,6 +11310,30 @@ void C2_NAKED C2_HOOK_FAKE_THISCALL FUN_004b8fe0(tPhysics_object* pObject, float
 #endif
 }
 
+#if defined(CARPOCALYPSE2_FIX_BUGS)
+/* field_0x230 (joint base) is filled by FUN_004b9650 each tick; a bit attached since
+ * then still has it NULL. Recompute it the same way: nearest ancestor without 0x400.
+ * (The old guard dropped the joint of such a child, leaving a jointless child in the
+ * car's child list -> crashes in InternalPositionChildren / FUN_0042e2e0.) */
+static tPhysics_object* C2_RecoverJointBase(tPhysics_object* pObject) {
+    tPhysics_object* p = pObject->parent;
+    while (p != NULL && (p->flags & 0x400)) {
+        p = p->parent;
+    }
+    if (p != NULL) {
+        pObject->field_0x230 = p;
+    }
+    {   /* test log */
+        extern FILE* gC2_test_impact_log;
+        if (gC2_test_impact_log != NULL) {
+            fprintf(gC2_test_impact_log, "JOINTBASE obj=%p recovered=%p%c", (void*)pObject, (void*)p, 10);
+            fflush(gC2_test_impact_log);
+        }
+    }
+    return p;
+}
+#endif
+
 // FUNCTION: CARMA2_HW 0x004b9230
 void C2_NAKED C2_HOOK_FAKE_THISCALL FUN_004b9230(tPhysics_object* pObject, tPhysics_object** ppChanged_object, float pDelta_time) {
 #ifndef CARPOCALYPSE2_MATCHING
@@ -11258,8 +11372,21 @@ void C2_NAKED C2_HOOK_FAKE_THISCALL FUN_004b9230(tPhysics_object* pObject, tPhys
         }
     } else {
         parent = pObject->field_0x230;
+#if defined(CARPOCALYPSE2_FIX_BUGS)
         if (parent == NULL) {
+            parent = C2_RecoverJointBase(pObject);
+        }
+#endif
+        if (parent == NULL) {
+#if defined(CARPOCALYPSE2_FIX_BUGS)
+            /* Parentless (root) jointed bit: free it. It is in no child list, so
+             * dropping the joint cannot leave a jointless child behind. */
+            pObject->physics_joint1->type = eJoint_none;
+            pObject->physics_joint1 = NULL;
+            return;
+#else
             PhysicsError(11, "");
+#endif
         }
         if (pObject->flags & 0x400) {
             BrMatrix34Mul(&pObject->actor->t.t.mat, &pObject->field_0x1e8, &parent->actor->t.t.mat);
@@ -13951,6 +14078,29 @@ C2_MATCHING_INLINE void C2_HOOK_FASTCALL PHILInterpolateObjects(tPhysics_object*
 }
 
 // FUNCTION: CARMA2_HW 0x004b6630
+
+/* test: report the first physics object whose speed jumps above 60 (explosions). */
+void C2TestCheckObjs(const char* pWhere) {
+    extern FILE* gC2_test_impact_log;
+    static int reported;
+    tPhysics_object* o;
+    if (reported >= 3 || gC2_test_impact_log == NULL) return;
+    for (o = gList_collision_infos; o != NULL; o = o->next) {
+        float l2 = BrVector3LengthSquared(&o->v);
+        if (l2 > 3600.f) {
+            reported++;
+            fprintf(gC2_test_impact_log, "EXPLODE at %s: obj=%p '%s' M=%.3f v=(%.2f %.2f %.2f) w=(%.2f %.2f %.2f) pos=(%.2f %.2f %.2f) flags=%x owner=%p\n",
+                pWhere, (void*)o, (o->actor && o->actor->identifier) ? o->actor->identifier : "?", (double)o->M,
+                (double)o->v.v[0], (double)o->v.v[1], (double)o->v.v[2],
+                (double)o->omega.v[0], (double)o->omega.v[1], (double)o->omega.v[2],
+                (double)o->transform_matrix.m[3][0], (double)o->transform_matrix.m[3][1], (double)o->transform_matrix.m[3][2],
+                o->flags, o->owner);
+            fflush(gC2_test_impact_log);
+            return;
+        }
+    }
+}
+
 int C2_HOOK_FASTCALL PHILDoPhysics(tPhysics_callbacks* pCallbacks, tU32 pLast_tick_time, tU32 pFrame_period) {
     tU32 now;
     int iteration;
@@ -13978,18 +14128,18 @@ int C2_HOOK_FASTCALL PHILDoPhysics(tPhysics_callbacks* pCallbacks, tU32 pLast_ti
 
             iteration += 1;
             if (pCallbacks->pre_collision != NULL) {
-                pCallbacks->pre_collision();
+                pCallbacks->pre_collision(); C2TestCheckObjs("pre_collision");
             }
-            PHILMungeObjects(gList_collision_infos);
+            C2TestCheckObjs("before munge"); PHILMungeObjects(gList_collision_infos); C2TestCheckObjs("PHILMungeObjects");
             gPHIL_munging_objects = 1;
             if (gList_collision_infos != NULL) {
-                DoCollisions(&gList_collision_infos, pCallbacks->world_callbacks);
+                DoCollisions(&gList_collision_infos, pCallbacks->world_callbacks); C2TestCheckObjs("DoCollisions");
             }
             gPHIL_munging_objects = 0;
             if (pCallbacks->post_collision != NULL) {
-                pCallbacks->post_collision();
+                pCallbacks->post_collision(); C2TestCheckObjs("post_collision");
             }
-            FlushQueuedAddsAndRemoves();
+            FlushQueuedAddsAndRemoves(); C2TestCheckObjs("FlushQueued");
             gPHIL_last_physics_tick += 40;
             gPHIL_mechanics_time_sync -= 40;
             pLast_tick_time = gPHIL_mechanics_time_sync;
@@ -14013,7 +14163,7 @@ int C2_HOOK_FASTCALL PHILDoPhysics(tPhysics_callbacks* pCallbacks, tU32 pLast_ti
                 }
             }
         }
-        ChangedObjectsCallbacks(gList_collision_infos, pCallbacks, pFrame_period);
+        C2TestCheckObjs("reposition"); ChangedObjectsCallbacks(gList_collision_infos, pCallbacks, pFrame_period); C2TestCheckObjs("ChangedObjectsCallbacks");
         gPHIL_mechanics_time_sync = 1;
         gCrush_deferred = 0;
     }
@@ -15259,9 +15409,17 @@ const double gDOUBLE_0058a8f8 = 0.01;
 // GLOBAL: CARMA2_HW 0x0058a900
 const double gDOUBLE_0058a900 = -0.01;
 
+#if defined(C2_ORIG_BRIDGE) && defined(_WIN32) && defined(__i386__)
+#define C2_CMP_004c3b60 1
+#define C2_FN_004c3b60 FUN_004c3b60_c
+static undefined4 FUN_004c3b60_c(float* param_1, float* param_2, float* param_3, int param_4, undefined4 param_5, int param_6, int* param_7, int param_8, undefined4 param_9, undefined4 param_10, undefined4 param_11);
+#else
+#define C2_FN_004c3b60 FUN_004c3b60
+#endif
 // FUNCTION: CARMA2_HW 0x004c3b60
-undefined4 C2_NAKED C2_HOOK_FASTCALL FUN_004c3b60(float* param_1, float* param_2, float* param_3, int param_4, undefined4 param_5, int param_6, int* param_7, int param_8, undefined4 param_9, undefined4 param_10, undefined4 param_11) {
+undefined4 C2_NAKED C2_HOOK_FASTCALL C2_FN_004c3b60(float* param_1, float* param_2, float* param_3, int param_4, undefined4 param_5, int param_6, int* param_7, int param_8, undefined4 param_9, undefined4 param_10, undefined4 param_11) {
 #ifndef CARPOCALYPSE2_MATCHING
+    C2_ORIG_SWAP_RET(FUN_004c3b60, 0x004c3b60, undefined4 (__attribute__((fastcall)) *)(float* param_1, float* param_2, float* param_3, int param_4, undefined4 param_5, int param_6, int* param_7, int param_8, undefined4 param_9, undefined4 param_10, undefined4 param_11), undefined4, (param_1, param_2, param_3, param_4, param_5, param_6, param_7, param_8, param_9, param_10, param_11))
   tU8 *pbVar1;
   tU32 *puVar2;
   float fVar3;
@@ -17056,6 +17214,77 @@ LAB_004c4320:
 #endif
 }
 
+#ifdef C2_CMP_004c3b60
+/* Diagnostic A/B: "FUN_004c3b60_cmp" runs the retail solver and the C solver on the same inputs. */
+undefined4 C2_HOOK_FASTCALL FUN_004c3b60(float* param_1, float* param_2, float* param_3, int param_4, undefined4 param_5, int param_6, int* param_7, int param_8, undefined4 param_9, undefined4 param_10, undefined4 param_11) {
+    typedef undefined4 (__attribute__((fastcall)) *tSolver)(float*, float*, float*, int, undefined4, int, int*, int, undefined4, undefined4, undefined4);
+    static FILE* log;
+    static float m_s[100 * 100];
+    static float b_s[100], a_s[100], a_o[100], b_o[100];
+    static tU8 f_s[100], f_o[100];
+    static int o_s, o_o;
+    undefined4 r_o;
+    undefined4 r_c;
+    int n = param_4;
+    int i;
+    int bad = 0;
+
+    if (C2OrigSwapped("FUN_004c3b60")) {
+        C2OrigEnter();
+        r_o = ((tSolver)0x004c3b60)(param_1, param_2, param_3, param_4, param_5, param_6, param_7, param_8, param_9, param_10, param_11);
+        C2OrigLeave();
+        return r_o;
+    }
+    if (!C2OrigSwapped("FUN_004c3b60_cmp") || n > 100 || (int)param_5 != 100) {
+        return FUN_004c3b60_c(param_1, param_2, param_3, param_4, param_5, param_6, param_7, param_8, param_9, param_10, param_11);
+    }
+    memcpy(m_s, param_1, n * 100 * 4);
+    memcpy(b_s, param_2, n * 4);
+    memcpy(a_s, param_3, n * 4);
+    memcpy(f_s, (void*)param_6, n);
+    o_s = *param_7;
+    C2OrigEnter();
+    r_o = ((tSolver)0x004c3b60)(param_1, param_2, param_3, param_4, param_5, param_6, param_7, param_8, param_9, param_10, param_11);
+    C2OrigLeave();
+    memcpy(a_o, param_3, n * 4);
+    memcpy(b_o, param_2, n * 4);
+    memcpy(f_o, (void*)param_6, n);
+    o_o = *param_7;
+    memcpy(param_1, m_s, n * 100 * 4);
+    memcpy(param_2, b_s, n * 4);
+    memcpy(param_3, a_s, n * 4);
+    memcpy((void*)param_6, f_s, n);
+    *param_7 = o_s;
+    r_c = FUN_004c3b60_c(param_1, param_2, param_3, param_4, param_5, param_6, param_7, param_8, param_9, param_10, param_11);
+    if (log == NULL) {
+        log = fopen("cmp_004c3b60.txt", "w");
+    }
+    if (log == NULL) {
+        return r_c;
+    }
+    if (r_c != r_o) {
+        fprintf(log, "n=%d ret c=%d o=%d" "\n", n, (int)r_c, (int)r_o);
+        bad++;
+    }
+    for (i = 0; i < n && bad < 8; i++) {
+        float d = param_3[i] - a_o[i];
+        float m = a_o[i] < 0 ? -a_o[i] : a_o[i];
+        if (d < 0) d = -d;
+        if (d > 1e-4f + m * 1e-3f) {
+            fprintf(log, "n=%d jr=%d cc=%d x[%d] c=%.6f o=%.6f" "\n", n, param_8, (int)param_9, i, param_3[i], a_o[i]);
+            bad++;
+        }
+        if (((tU8*)param_6)[i] != f_o[i]) {
+            fprintf(log, "n=%d flag[%d] c=%d o=%d" "\n", n, i, ((tU8*)param_6)[i], f_o[i]);
+            bad++;
+        }
+    }
+    fprintf(log, "n=%d %s" "\n", n, bad ? "DIFF" : "ok");
+    fflush(log);
+    return r_c;
+}
+#endif
+
 // FUNCTION: CARMA2_HW 0x004c5830
 undefined4 C2_NAKED C2_HOOK_FASTCALL FUN_004c5830(int param_1, int param_2, undefined4* param_3) {
 #ifndef CARPOCALYPSE2_MATCHING
@@ -17470,7 +17699,11 @@ void C2_HOOK_FASTCALL ClearPhysicsScratchSpace(void) {
 
 // FUNCTION: CARMA2_HW 0x004c61e0
 void C2_HOOK_FASTCALL PhysicsWarning(const char* pMessage) {
-    (void)pMessage;
+    extern FILE* gC2_test_impact_log;
+    if (gC2_test_impact_log != NULL) { /* test log */
+        fprintf(gC2_test_impact_log, "PhysicsWarning: %s\n", pMessage);
+        fflush(gC2_test_impact_log);
+    }
 }
 
 // GLOBAL: CARMA2_HW 0x0058a7a0
@@ -18331,8 +18564,21 @@ extern int C2_NAKED C2_HOOK_FASTCALL CollectJointLimitsIntoBuffer(tPhysics_objec
     joint = pObject->physics_joint1;
     if (joint != NULL) {
         base = pObject->field_0x230;
+#if defined(CARPOCALYPSE2_FIX_BUGS)
         if (base == NULL) {
+            base = C2_RecoverJointBase(pObject);
+        }
+#endif
+        if (base == NULL) {
+#if defined(CARPOCALYPSE2_FIX_BUGS)
+            /* A detached bit can end up parentless with its joint still set;
+             * treat it as free instead of aborting the game. */
+            pObject->physics_joint1->type = eJoint_none;
+            pObject->physics_joint1 = NULL;
+            return pCount;
+#else
             PhysicsError((tPhysicsError)0xb, "");
+#endif
         }
         if (joint->count_limits > 0) {
             i = 0;
@@ -19466,6 +19712,7 @@ extern int C2_NAKED C2_HOOK_FASTCALL CollectJointLimitsIntoBuffer(tPhysics_objec
 // FUNCTION: CARMA2_HW 0x004bc8e0
 void C2_NAKED C2_HOOK_FAKE_THISCALL FUN_004bc8e0(tPhysics_object* pObject, br_scalar pScale) {
 #ifndef CARPOCALYPSE2_MATCHING
+    C2_ORIG_SWAP_VOID(FUN_004bc8e0, 0x004bc8e0, void (__attribute__((fastcall)) *)(tPhysics_object* pObject, br_scalar pScale), (pObject, pScale))
     tPhysics_object* pCurrent;
     int* piVar1;
     int local_a0[40];
@@ -19636,8 +19883,9 @@ void C2_NAKED C2_HOOK_FAKE_THISCALL FUN_004bc8e0(tPhysics_object* pObject, br_sc
 // group[0x14], count). Only reached at extreme spin (see ClampObjectSpin).
 // Body still to be ported.
 extern void C2_HOOK_FASTCALL ApplySpinDampingFactor(tPhysics_object* pObject, float pFactor) {
-    (void)pObject;
-    (void)pFactor;
+    /* Same original function (0x004bc8e0), already ported above. Leaving this
+     * empty let runaway spins grow unchecked (cars exploding / flying off). */
+    FUN_004bc8e0(pObject, pFactor);
 }
 
 // Runs CollectJointLimitsIntoBuffer over pObject and its following siblings,
@@ -19860,7 +20108,14 @@ tPhysics_object** C2_HOOK_FASTCALL AppendOverlappingObjects(tPhysics_object* pOb
     return pLink;
 }
 
+static void WakeObjectOwnerWith(tPhysics_object* pObject, tPhysics_object* pOther, tWorld_callbacks* pCallbacks);
+
 static void WakeObjectOwner(tPhysics_object* pObject, tWorld_callbacks* pCallbacks) {
+    WakeObjectOwnerWith(pObject, pObject, pCallbacks);
+}
+
+/* Retail passes the colliding partner as the activate_passive argument. */
+static void WakeObjectOwnerWith(tPhysics_object* pObject, tPhysics_object* pOther, tWorld_callbacks* pCallbacks) {
     tPhysics_object* owner;
     tPhysics_object* child;
 
@@ -19873,7 +20128,7 @@ static void WakeObjectOwner(tPhysics_object* pObject, tWorld_callbacks* pCallbac
         SetFieldF0Tree(child, 0);
     }
     if (pCallbacks != NULL && pCallbacks->activate_passive != NULL) {
-        pCallbacks->activate_passive(owner, pObject);
+        pCallbacks->activate_passive(owner, pOther);
     }
     if ((owner->child != NULL || owner->physics_joint2 != NULL) && owner->field_0x218 == 0) {
         MoveJointedObject(owner, 0, 0.f);
@@ -20270,6 +20525,10 @@ void C2_NAKED C2_HOOK_FASTCALL FUN_004bddd0(tPhysics_object* pArg1, tPhysics_obj
 // contact on the minimum-overlap axis with the partner support point towards
 // pObject as the contact position. `normal`/`field_0x38` are the same world
 // direction (partner -> pObject) expressed in each object's transform space.
+extern int C2_HOOK_FASTCALL FUN_00425ca0(tPhysics_object* pObject1, tPhysics_object* pObject2, void* pRecords, int pRecord_count);
+extern void C2_HOOK_FASTCALL FUN_004be0e0(tPhysics_object* pObject, tPhysics_object* pList);
+extern void C2_HOOK_FASTCALL FUN_004bddd0(tPhysics_object* pArg1, tPhysics_object* pArg2);
+
 static int C2_HOOK_FASTCALL GenerateObjectObjectContacts(tPhysics_object* pObject, tPhysics_object* pPartner, tCollision_contact* pContacts, int pCount) {
     br_matrix34 inv1;
     br_matrix34 inv2;
@@ -20457,20 +20716,33 @@ static int C2_NAKED C2_HOOK_FASTCALL QuickHingeGen(tPhysics_object* pObject, tPh
             || (partner->flags & 4) != 0) {
             continue;
         }
+#ifndef C2_RETAIL_OBJ_CONTACTS
+#define C2_RETAIL_OBJ_CONTACTS (UINTPTR_MAX <= 0xffffffffu)
+#endif
+#if !C2_RETAIL_OBJ_CONTACTS
         /* APPROXIMATION: stands in for the 0x425ca0 object-vs-object contact
          * generator (retail AddObjectObjectForce dispatch). */
         added = GenerateObjectObjectContacts(pObject, partner, pContacts, pCount);
+#else
+        /* Retail object-vs-object contact generator (shape vs shape). The
+         * single-box approximation above produced one corner contact with a
+         * persistent penetration, which the solver's iterations turned into
+         * huge separating velocities (car-vs-car ejections, damage, crush). */
+        added = FUN_00425ca0(pObject, partner, pContacts, pCount);
+#endif
         if (added != 0) {
             if (pObject->field_0xf0 == 2) {
-                WakeObjectOwner(pObject, pCallbacks);
+                WakeObjectOwnerWith(pObject, partner, pCallbacks);
             }
             if (partner->field_0xf0 == 2) {
-                WakeObjectOwner(partner, pCallbacks);
+                WakeObjectOwnerWith(partner, pObject, pCallbacks);
             }
-            /* NOT_IMPLEMENTED: CARMA2_HW 0x004be0e0: if (partner->field_0xec != 0)
-             *   WakeAttachedObject(partner, pHead); */
-            /* NOT_IMPLEMENTED: CARMA2_HW 0x004bddd0:
-             *   RegisterCollisionPair(pObject, partner); */
+#if C2_RETAIL_OBJ_CONTACTS
+            if (partner->disable_move_rotate != 0) {
+                FUN_004be0e0(partner, pHead);
+            }
+            FUN_004bddd0(pObject, partner);
+#endif
             pCount += added;
         }
     }
@@ -23286,8 +23558,16 @@ void C2_HOOK_FASTCALL ResetOmegaTree(tPhysics_object* pObject) {
     }
 }
 
+#if defined(C2_ORIG_BRIDGE) && defined(_WIN32) && defined(__i386__)
+#define C2_CMP_004c0430 1
+#define C2_FN_004c0430 FUN_004c0430_c
+static int FUN_004c0430_c(float* pFactors, void* pContact_list, int pCapacity, int pCount);
+#else
+#define C2_FN_004c0430 FUN_004c0430
+#endif
+
 // FUNCTION: CARMA2_HW 0x004c0430
-int C2_NAKED C2_HOOK_FASTCALL FUN_004c0430(float* pFactors, void* pContact_list, int pCapacity, int pCount) {
+int C2_NAKED C2_HOOK_FASTCALL C2_FN_004c0430(float* pFactors, void* pContact_list, int pCapacity, int pCount) {
 #ifndef CARPOCALYPSE2_MATCHING
     tCollision_contact** contacts;
     tCollision_contact* contact;
@@ -24024,6 +24304,46 @@ int C2_NAKED C2_HOOK_FASTCALL FUN_004c0430(float* pFactors, void* pContact_list,
     }
 #endif
 }
+
+#ifdef C2_CMP_004c0430
+/* Diagnostic A/B (orig_bridge build): orig_swap.txt "FUN_004c0430" runs the
+ * retail code, "FUN_004c0430_cmp" runs both and logs differing factors. */
+int C2_HOOK_FASTCALL FUN_004c0430(float* pFactors, void* pContact_list, int pCapacity, int pCount) {
+    static FILE* log;
+    float orig[128];
+    int orig_result;
+    int result;
+    int i;
+    int swap = C2OrigSwapped("FUN_004c0430");
+    int cmp = C2OrigSwapped("FUN_004c0430_cmp");
+
+    if ((swap || cmp) && pCapacity <= 128) {
+        C2OrigEnter();
+        orig_result = ((int (__attribute__((fastcall)) *)(float*, void*, int, int))0x004c0430)(swap ? pFactors : orig, pContact_list, pCapacity, pCount);
+        C2OrigLeave();
+        if (swap) {
+            return orig_result;
+        }
+        result = FUN_004c0430_c(pFactors, pContact_list, pCapacity, pCount);
+        if (log == NULL) {
+            log = fopen("cmp_004c0430.txt", "w");
+        }
+        for (i = 0; i < pCapacity && log != NULL; i++) {
+            float d = pFactors[i] - orig[i];
+            if (d > 1e-4f || d < -1e-4f || result != orig_result) {
+                tCollision_contact* c = i < pCount ? ((tCollision_contact**)pContact_list)[i] : NULL;
+                fprintf(log, "n=%d cap=%d i=%d type=%d two=%d c=%.5f o=%.5f res=%d/%d\n", pCount, pCapacity, i,
+                    c ? c->type : -1, c ? c->object2 != NULL : -1, (double)pFactors[i], (double)orig[i], result, orig_result);
+            }
+        }
+        if (log != NULL) {
+            fflush(log);
+        }
+        return result;
+    }
+    return FUN_004c0430_c(pFactors, pContact_list, pCapacity, pCount);
+}
+#endif
 
 #pragma auto_inline(off)
 #pragma inline_depth(0)
@@ -29683,9 +30003,17 @@ void C2_HOOK_FASTCALL FUN_004b8cf0(tPhysics_object* pObject) {
     pObject2->field_0x1e4 = uVar1;
 }
 
+#if defined(C2_ORIG_BRIDGE) && defined(_WIN32) && defined(__i386__)
+#define C2_CMP_004bf490 1
+#define C2_FN_004bf490 FUN_004bf490_c
+static void FUN_004bf490_c(int* param_1, int param_2, int* param_3, int param_4);
+#else
+#define C2_FN_004bf490 FUN_004bf490
+#endif
 // FUNCTION: CARMA2_HW 0x004bf490
-void C2_NAKED C2_HOOK_FASTCALL FUN_004bf490(int* param_1, int param_2, int* param_3, int param_4) {
+void C2_NAKED C2_HOOK_FASTCALL C2_FN_004bf490(int* param_1, int param_2, int* param_3, int param_4) {
 #ifndef CARPOCALYPSE2_MATCHING
+    C2_ORIG_SWAP_VOID(FUN_004bf490, 0x004bf490, void (__attribute__((fastcall)) *)(int* param_1, int param_2, int* param_3, int param_4), (param_1, param_2, param_3, param_4))
   /* Keep each four-byte stack slot addressable for contiguous vector outputs. */
   union { int i[62]; float f[62]; } local_storage;
 #define local_e0 local_storage.i[6]
@@ -31486,6 +31814,77 @@ LAB_004c0388:
 #endif
 }
 
+#ifdef C2_CMP_004bf490
+/* Diagnostic A/B: "FUN_004bf490_cmp" runs retail and C, logs matrix/row differences. */
+void C2_HOOK_FASTCALL FUN_004bf490(int* param_1, int param_2, int* param_3, int param_4) {
+    static FILE* log;
+    static float orig_m[100 * 100];
+    static tU8 rows_o[100][0x60];
+    static tU8 rows_s[100][0x60];
+    int i;
+    int k;
+    int bad = 0;
+
+    if (C2OrigSwapped("FUN_004bf490")) {
+        C2OrigEnter();
+        ((void (__attribute__((fastcall)) *)(int*, int, int*, int))0x004bf490)(param_1, param_2, param_3, param_4);
+        C2OrigLeave();
+        return;
+    }
+    if (!C2OrigSwapped("FUN_004bf490_cmp") || param_4 > 100 || param_2 > 100) {
+        FUN_004bf490_c(param_1, param_2, param_3, param_4);
+        return;
+    }
+    for (i = 0; i < param_4; i++) {
+        memcpy(rows_s[i], (void*)param_3[i], 0x60);
+    }
+    C2OrigEnter();
+    ((void (__attribute__((fastcall)) *)(int*, int, int*, int))0x004bf490)(param_1, param_2, param_3, param_4);
+    C2OrigLeave();
+    for (i = 0; i < param_4; i++) {
+        memcpy(orig_m + i * param_2, (float*)param_1 + i * param_2, param_4 * 4);
+        memcpy(rows_o[i], (void*)param_3[i], 0x60);
+        memcpy((void*)param_3[i], rows_s[i], 0x60);
+    }
+    FUN_004bf490_c(param_1, param_2, param_3, param_4);
+    if (log == NULL) {
+        log = fopen("cmp_004bf490.txt", "w");
+    }
+    if (log == NULL) {
+        return;
+    }
+    for (i = 0; i < param_4 && bad < 6; i++) {
+        for (k = 0; k < param_4; k++) {
+            float c = ((float*)param_1)[i * param_2 + k];
+            float o = orig_m[i * param_2 + k];
+            float d = c - o;
+            float m = o < 0 ? -o : o;
+            if (d < 0) d = -d;
+            if (d > 1e-4f + m * 1e-3f) {
+                fprintf(log, "n=%d M[%d][%d] c=%.6f o=%.6f types %d/%d two=%d/%d" "\n", param_4, i, k, c, o,
+                    ((tCollision_contact*)param_3[i])->type, ((tCollision_contact*)param_3[k])->type,
+                    ((tCollision_contact*)param_3[i])->object2 != NULL, ((tCollision_contact*)param_3[k])->object2 != NULL);
+                bad++;
+            }
+        }
+        for (k = 0; k < 24; k++) {
+            if (((int*)param_3[i])[k] != ((int*)rows_o[i])[k]) {
+                float c = ((float*)param_3[i])[k];
+                float o = ((float*)rows_o[i])[k];
+                float d = c - o;
+                if (d < 0) d = -d;
+                if (d > 1e-4f + (o < 0 ? -o : o) * 1e-3f) {
+                    fprintf(log, "n=%d row %d slot %d c=%.6f o=%.6f" "\n", param_4, i, k, c, o);
+                    bad++;
+                }
+            }
+        }
+    }
+    fprintf(log, "n=%d %s" "\n", param_4, bad ? "DIFF" : "ok");
+    fflush(log);
+}
+#endif
+
 #undef local_e0
 #undef local_dc
 #undef local_d8
@@ -31646,7 +32045,9 @@ tCollision_shape_polyhedron_data* C2_HOOK_FASTCALL FUN_00421fd0(int pCount_point
     count_minus_two = pCount_points - 2;
     count_plus_two = pCount_points + 2;
     count_edges = count_minus_two * 3;
-#ifdef __vita__
+    /* Planes follow 2-byte edge indices; keep them 4-byte aligned (ARM traps
+     * unaligned float loads). Was Vita-only. */
+#if 1
     result = BrMemAllocate(sizeof(*result) + pCount_points * sizeof(br_vector3)
         + count_edges * sizeof(tPolyhedron_edge_indexes) + 2 * count_minus_two * sizeof(br_vector4) + 3, 0x80);
 #else
@@ -31661,9 +32062,7 @@ tCollision_shape_polyhedron_data* C2_HOOK_FASTCALL FUN_00421fd0(int pCount_point
     result->edges = (tPolyhedron_edge_indexes*)(result->points + pCount_points);
     result->count_planes = 0;
     result->planes = (br_vector4*)(result->edges + count_edges);
-#ifdef __vita__
     result->planes = (br_vector4*)(((uintptr_t)result->planes + 3) & ~(uintptr_t)3);
-#endif
     return result;
 }
 
@@ -31850,6 +32249,7 @@ int C2_HOOK_FASTCALL CopyPhysicsJointData(tPhysics_joint_data* pDestination, int
 // FUNCTION: CARMA2_HW 0x004bc190
 void C2_NAKED C2_HOOK_FASTCALL FUN_004bc190(int* pObject_list, float* pVectors, int pCount, int pUnused) {
 #ifndef CARPOCALYPSE2_MATCHING
+    C2_ORIG_SWAP_VOID(FUN_004bc190, 0x004bc190, void (__attribute__((fastcall)) *)(int* pObject_list, float* pVectors, int pCount, int pUnused), (pObject_list, pVectors, pCount, pUnused))
   int *piVar1;
   float *pfVar2;
   float *pfVar3;
@@ -33237,6 +33637,7 @@ void C2_NAKED C2_HOOK_FASTCALL SetUpForce(float* pNormal, float* pScaledVector, 
 // FUNCTION: CARMA2_HW 0x004be550
 C2_NAKED tPhysics_object* C2_HOOK_FASTCALL FUN_004be550(br_vector3* pAngular_delta, br_vector3* pLinear_delta, br_vector3* pAngular_delta_other, br_vector3* pLinear_delta_other, const br_vector3* pImpulse, tPhysics_object* pObject) {
 #ifndef CARPOCALYPSE2_MATCHING
+    C2_ORIG_SWAP_RET(FUN_004be550, 0x004be550, tPhysics_object* (__attribute__((fastcall)) *)(br_vector3* pAngular_delta, br_vector3* pLinear_delta, br_vector3* pAngular_delta_other, br_vector3* pLinear_delta_other, const br_vector3* pImpulse, tPhysics_object* pObject), tPhysics_object*, (pAngular_delta, pLinear_delta, pAngular_delta_other, pLinear_delta_other, pImpulse, pObject))
   float fVar1;
   int iVar2;
   float fVar3;
@@ -34926,8 +35327,15 @@ C2_NAKED tPhysics_object* C2_HOOK_FASTCALL FUN_004becf0(br_vector3* pAngular_del
 #endif
 }
 
+#if defined(C2_ORIG_BRIDGE) && defined(_WIN32) && defined(__i386__)
+#define C2_CMP_004b7960 1
+#define C2_FN_004b7960 FUN_004b7960_c
+static void FUN_004b7960_c(tPhysics_joint_data* pJoint_data, float pDt);
+#else
+#define C2_FN_004b7960 FUN_004b7960
+#endif
 // FUNCTION: CARMA2_HW 0x004b7960
-void C2_NAKED C2_HOOK_FAKE_THISCALL FUN_004b7960(tPhysics_joint_data* pJoint_data, float pDt) {
+void C2_NAKED C2_HOOK_FAKE_THISCALL C2_FN_004b7960(tPhysics_joint_data* pJoint_data, float pDt) {
 #ifndef CARPOCALYPSE2_MATCHING
     tPhysics_object* pObject1;
     tPhysics_object* pObject2;
@@ -35890,6 +36298,54 @@ void C2_NAKED C2_HOOK_FAKE_THISCALL FUN_004b7960(tPhysics_joint_data* pJoint_dat
 #endif
 }
 
+#ifdef C2_CMP_004b7960
+/* Diagnostic A/B: "FUN_004b7960_cmp" applies the impulse with retail and C code from the same state. */
+void C2_HOOK_FAKE_THISCALL FUN_004b7960(tPhysics_joint_data* pJoint_data, float pDt) {
+    typedef void (__attribute__((fastcall)) *tApply)(tPhysics_joint_data*, int, float);
+    static FILE* log;
+    static tPhysics_object s1, s2, o1, o2;
+    tPhysics_object* p1 = pJoint_data->object1;
+    tPhysics_object* p2 = pJoint_data->object2;
+    int k;
+    int bad = 0;
+
+    if (!C2OrigSwapped("FUN_004b7960_cmp") || p1 == NULL || pJoint_data->field_0x5c == 0xb) {
+        FUN_004b7960_c(pJoint_data, pDt);
+        return;
+    }
+    s1 = *p1;
+    if (p2 != NULL) s2 = *p2;
+    C2OrigEnter();
+    ((tApply)0x004b7960)(pJoint_data, 0, pDt);
+    C2OrigLeave();
+    o1 = *p1;
+    if (p2 != NULL) o2 = *p2;
+    *p1 = s1;
+    if (p2 != NULL) *p2 = s2;
+    FUN_004b7960_c(pJoint_data, pDt);
+    if (log == NULL) {
+        log = fopen("cmp_004b7960.txt", "w");
+    }
+    if (log == NULL) {
+        return;
+    }
+    for (k = 0; k < (int)(sizeof(tPhysics_object) / 4) && bad < 6; k++) {
+        if (((int*)p1)[k] != ((int*)&o1)[k]) {
+            float c = ((float*)p1)[k], o = ((float*)&o1)[k], d = c - o;
+            if (d < 0) d = -d;
+            if (d > 1e-5f + (o < 0 ? -o : o) * 1e-4f) { fprintf(log, "type=%d obj1 off=0x%x c=%.6f o=%.6f" "\n", pJoint_data->field_0x5c, k * 4, c, o); bad++; }
+        }
+        if (p2 != NULL && ((int*)p2)[k] != ((int*)&o2)[k]) {
+            float c = ((float*)p2)[k], o = ((float*)&o2)[k], d = c - o;
+            if (d < 0) d = -d;
+            if (d > 1e-5f + (o < 0 ? -o : o) * 1e-4f) { fprintf(log, "type=%d obj2 off=0x%x c=%.6f o=%.6f" "\n", pJoint_data->field_0x5c, k * 4, c, o); bad++; }
+        }
+    }
+    fprintf(log, "type=%d two=%d %s" "\n", pJoint_data->field_0x5c, p2 != NULL, bad ? "DIFF" : "ok");
+    fflush(log);
+}
+#endif
+
 // FUNCTION: CARMA2_HW 0x004c6200
 int C2_NAKED C2_HOOK_FASTCALL FUN_004c6200(tPhysics_object* pObject, tPhysics_object* pBuffer, int pRemaining) {
 #ifndef CARPOCALYPSE2_MATCHING
@@ -36047,6 +36503,7 @@ C2_NAKED tCollision_shape_polyhedron* C2_HOOK_FASTCALL AllocateShapeWireframePol
     result->polyhedron.count_points = pCount_points;
     result->polyhedron.edges = (tPolyhedron_edge_indexes*)(result->polyhedron.points + pCount_points);
     result->polyhedron.planes = (br_vector4*)((tU8*)result->polyhedron.edges + pCount_points * sizeof(tPolyhedron_edge_indexes));
+    result->polyhedron.planes = (br_vector4*)(((uintptr_t)result->polyhedron.planes + 3) & ~(uintptr_t)3);
     result->polyhedron.count_edges = 0;
     result->polyhedron.count_planes = 0;
     result->common.type = kCollisionShapeType_Wireframe_Polyhedron;

@@ -185,6 +185,25 @@ if(NOT CARPOCALYPSE2_MATCHING)
         add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
     else()
         add_compile_options(-Wall -Wno-format-overflow)
+        # The game was written for x86, where plain char is signed; ARM
+        # defaults to unsigned. Keep x86 semantics for the decompiled code.
+        if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm|aarch64|ARM|AARCH64)")
+            add_compile_options(-fsigned-char)
+        endif()
+        # The original ran on the x87 FPU, which keeps float intermediates
+        # at 80 bits. The physics depends on it: with strict 32-bit floats
+        # (SSE, ARM) cars explode on light contacts and sink through the
+        # ground. Evaluate float expressions in double and don't fuse
+        # multiply-adds, which gets close to the x87 results.
+        if(CMAKE_C_COMPILER_ID MATCHES "Clang" AND NOT CMAKE_C_FLAGS MATCHES "mfpmath=387")
+            add_compile_options(-ffp-eval-method=double -ffp-contract=off)
+        endif()
+        # BRender's allocator only guarantees 4-byte alignment, but
+        # auto-vectorised code assumes aligned vector loads (crashed the
+        # i686 SSE build in allocateSub on a paddw with a memory operand).
+        if(CMAKE_C_COMPILER_ID MATCHES "Clang")
+            add_compile_options(-fno-vectorize -fno-slp-vectorize)
+        endif()
     endif()
 endif()
 

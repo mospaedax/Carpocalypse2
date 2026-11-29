@@ -92,7 +92,8 @@ static int CreateSamplers(HVIDEO hVideo) {
         return 0;
     }
 
-    hVideo->overlaySampler = hVideo->samplerLinear;
+    /* Nearest: the 640x480 front end and HUD are pixel art; linear made them blurry when scaled up. */
+    hVideo->overlaySampler = hVideo->samplerNearest;
     return 1;
 }
 
@@ -1051,14 +1052,38 @@ int SDL3GPUREND_Present(HVIDEO hVideo) {
     if (acq) {
         if (swapchainTexture) {
             SDL_GPUBlitInfo blit = {0};
+            Uint32 srcw = (Uint32)hVideo->windowWidth;
+            Uint32 srch = (Uint32)hVideo->windowHeight;
+            Uint32 dw = sw;
+            Uint32 dh = sh;
+            Uint32 scale = 0;
+
+            /* Keep the frame's aspect ratio instead of stretching 4:3 to the
+             * screen (e.g. 640x480 onto a 16:9 handheld), and when it fits,
+             * scale by a whole factor with nearest filtering so the low-res
+             * frame stays sharp; letterbox the rest in black. */
+            if (srcw != 0 && srch != 0) {
+                scale = SDL_min(sw / srcw, sh / srch);
+                if (scale >= 1) {
+                    dw = srcw * scale;
+                    dh = srch * scale;
+                } else if ((Uint64)sw * srch > (Uint64)sh * srcw) {
+                    dw = (Uint32)((Uint64)sh * srcw / srch);
+                } else {
+                    dh = (Uint32)((Uint64)sw * srch / srcw);
+                }
+            }
             blit.source.texture = hVideo->transferTexture;
-            blit.source.w = hVideo->windowWidth;
-            blit.source.h = hVideo->windowHeight;
+            blit.source.w = srcw;
+            blit.source.h = srch;
             blit.destination.texture = swapchainTexture;
-            blit.destination.w = sw;
-            blit.destination.h = sh;
-            blit.load_op = SDL_GPU_LOADOP_DONT_CARE;
-            blit.filter = SDL_GPU_FILTER_LINEAR;
+            blit.destination.x = (sw - dw) / 2;
+            blit.destination.y = (sh - dh) / 2;
+            blit.destination.w = dw;
+            blit.destination.h = dh;
+            blit.load_op = SDL_GPU_LOADOP_CLEAR;
+            blit.clear_color.a = 1.0f;
+            blit.filter = scale >= 1 ? SDL_GPU_FILTER_NEAREST : SDL_GPU_FILTER_LINEAR;
             /* BRender's projection is GL-style (NDC y-up); SDL3-GPU NDC
              * is y-down, so the rendered transfer texture is vertically
              * mirrored. Flip it at present time to match the screen. */

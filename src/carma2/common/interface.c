@@ -5525,6 +5525,13 @@ void C2_HOOK_FASTCALL FrontendRedrawMenu(void) {
     return 0;
 }
 
+#ifndef CARPOCALYPSE2_MATCHING
+// Not in the retail game: lets the SDL3 platform layer tell front-end menus
+// (including the in-race pause menu) from driving when it maps a gamepad
+// onto the keyboard.
+int gCarpocalypse2_frontend_active;
+#endif
+
 // FUNCTION: CARMA2_HW 0x0046d8e0
 int C2_HOOK_FASTCALL FrontEndProcessMenus(tFrontendMenuType pFrontendType) {
     // GLOBAL: CARMA2_HW 0x0076370c
@@ -5536,6 +5543,9 @@ int C2_HOOK_FASTCALL FrontEndProcessMenus(tFrontendMenuType pFrontendType) {
     // GLOBAL: CARMA2_HW 0x00763708
     static int back_screen_origin_y;
 
+#ifndef CARPOCALYPSE2_MATCHING
+    gCarpocalypse2_frontend_active = 1;
+#endif
     if (gSound_enabled) {
         DRS3StopAllOutletSoundsExceptCDA();
     }
@@ -5668,6 +5678,9 @@ int C2_HOOK_FASTCALL FrontEndProcessMenus(tFrontendMenuType pFrontendType) {
                 BrPixelmapFree(gFrontend_backdrop);
             }
             DisposeInterfaceFonts();
+#ifndef CARPOCALYPSE2_MATCHING
+            gCarpocalypse2_frontend_active = 0;
+#endif
             return gCurrent_frontend_spec->unknownLastInt != 2;
         }
     }

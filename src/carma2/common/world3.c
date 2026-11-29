@@ -385,10 +385,13 @@ void C2_HOOK_FASTCALL MungeTrackModel(br_model* pModel) {
     int (* face_index_buffer)[3];
     int i;
 
-    vertex_index_buffer = BrMemAllocate((pModel->nvertices + 1) * sizeof(int), BR_MEMORY_APPLICATION);
+    /* Zeroed, and the loop includes the last vertex: the merge pass below
+     * relies on every entry being set, and uninitialised entries sent the
+     * vertex indices out of bounds (random crashes when loading a race). */
+    vertex_index_buffer = BrMemCalloc(pModel->nvertices + 1, sizeof(int), BR_MEMORY_APPLICATION);
     face_index_buffer = BrMemAllocate(pModel->nfaces * 3 * sizeof(int), BR_MEMORY_APPLICATION);
 
-    for (i = 1; i < pModel->nvertices; i++) {
+    for (i = 1; i <= pModel->nvertices; i++) {
         if (vertex_index_buffer[i] == 0) {
             int j;
 

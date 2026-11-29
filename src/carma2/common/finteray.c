@@ -299,17 +299,35 @@ int C2_HOOK_FASTCALL BadDiv__finteray(br_scalar a, br_scalar b) {
 static br_material* DrGroupMaterial(br_model* model, v11group* group, br_material* fallback) {
     br_material* face_material;
 
+#if UINTPTR_MAX <= 0xffffffffu
+    /* 32-bit: the retail read is valid. Track models drop their original
+     * faces once prepared, so the face-based cross-check below always fell
+     * back to the actor's default material: every track face lost its own
+     * material (water '!' never detected, wrong surface/friction types). */
+    if (model == NULL || model->faces == NULL || group->face_user == NULL) {
+        return (group->face_colours.materials != NULL && *group->face_colours.materials != NULL)
+            ? *group->face_colours.materials : fallback;
+    }
+#else
     if (model == NULL || model->faces == NULL || group->face_user == NULL) {
         return fallback;
     }
+#endif
     face_material = model->faces[group->face_user[0]].material;
     if (face_material == NULL) {
         return fallback;
     }
+#if UINTPTR_MAX <= 0xffffffffu
+    /* A V11 group holds faces of a single material: the face's own material
+     * is authoritative. Requiring it to match the stored slot rejected every
+     * track face (water and surface types lost). */
+    return face_material;
+#else
     if (*group->face_colours.materials == face_material) {
         return face_material;
     }
     return fallback;
+#endif
 }
 #endif
 
@@ -7819,8 +7837,16 @@ C2_NAKED tFace_ref* C2_HOOK_FASTCALL FUN_004227a0(br_vector3* pRay_pos, br_vecto
 }
 
 #pragma auto_inline(off)
+#if defined(C2_ORIG_BRIDGE) && defined(_WIN32) && defined(__i386__)
+#include "../platform/sdl3/orig_bridge.h"
+#define C2_CMP_00425ca0 1
+#define C2_FN_00425ca0 FUN_00425ca0_c
+static int FUN_00425ca0_c(tPhysics_object* pObject1, tPhysics_object* pObject2, void* pRecords, int pRecord_count);
+#else
+#define C2_FN_00425ca0 FUN_00425ca0
+#endif
 // FUNCTION: CARMA2_HW 0x00425ca0
-int C2_NAKED C2_HOOK_FASTCALL FUN_00425ca0(tPhysics_object* pObject1, tPhysics_object* pObject2, void* pRecords, int pRecord_count) {
+int C2_NAKED C2_HOOK_FASTCALL C2_FN_00425ca0(tPhysics_object* pObject1, tPhysics_object* pObject2, void* pRecords, int pRecord_count) {
 #ifndef CARPOCALYPSE2_MATCHING
     tU16 point_counts1[66];
     tU16 point_counts2[18];
@@ -9084,6 +9110,67 @@ int C2_NAKED C2_HOOK_FASTCALL FUN_00425ca0(tPhysics_object* pObject1, tPhysics_o
     }
 #endif
 }
+
+#ifdef C2_CMP_00425ca0
+/* Diagnostic A/B (orig_bridge build): orig_swap.txt "FUN_00425ca0" runs the
+ * retail generator, "FUN_00425ca0_cmp" runs both and logs differences. */
+int C2_HOOK_FASTCALL FUN_00425ca0(tPhysics_object* pObject1, tPhysics_object* pObject2, void* pRecords, int pRecord_count) {
+    static FILE* log;
+    static tU8 saved[0x60 * 48];
+    static tU8 orig[0x60 * 48];
+    int swap = C2OrigSwapped("FUN_00425ca0");
+    int cmp = C2OrigSwapped("FUN_00425ca0_cmp");
+    int orig_result;
+    int result;
+    int n;
+    int k;
+
+    if (swap) {
+        C2OrigEnter();
+        result = ((int (__attribute__((fastcall)) *)(tPhysics_object*, tPhysics_object*, void*, int))0x00425ca0)(pObject1, pObject2, pRecords, pRecord_count);
+        C2OrigLeave();
+        return result;
+    }
+    if (!cmp || pRecord_count + 8 > 48) {
+        return FUN_00425ca0_c(pObject1, pObject2, pRecords, pRecord_count);
+    }
+    n = (pRecord_count + 8) * 0x60;
+    memcpy(saved, pRecords, n);
+    C2OrigEnter();
+    orig_result = ((int (__attribute__((fastcall)) *)(tPhysics_object*, tPhysics_object*, void*, int))0x00425ca0)(pObject1, pObject2, pRecords, pRecord_count);
+    C2OrigLeave();
+    memcpy(orig, pRecords, n);
+    memcpy(pRecords, saved, n);
+    result = FUN_00425ca0_c(pObject1, pObject2, pRecords, pRecord_count);
+    if (log == NULL) {
+        log = fopen("cmp_00425ca0.txt", "w");
+    }
+    if (log != NULL) {
+        int bad = result != orig_result;
+        for (k = 0; k < (pRecord_count + (result > orig_result ? result : orig_result)) * 0x60 / 4 && !bad; k++) {
+            float a = ((float*)pRecords)[k];
+            float b = ((float*)orig)[k];
+            float d = a - b;
+            if ((k % 24) == 1 || (k % 24) == 2 || (k % 24) == 3) {
+                bad |= ((int*)pRecords)[k] != ((int*)orig)[k];
+            } else if (d > 1e-3f || d < -1e-3f) {
+                bad = 1;
+            }
+        }
+        fprintf(log, "count=%d c=%d o=%d %s\n", pRecord_count, result, orig_result, bad ? "DIFF" : "ok");
+        if (bad) {
+            for (k = pRecord_count; k < pRecord_count + (result > orig_result ? result : orig_result); k++) {
+                float* c = (float*)pRecords + k * 24;
+                float* o = (float*)orig + k * 24;
+                fprintf(log, "  [%d] c: t=%.4f r1=(%.3f %.3f %.3f) r2=(%.3f %.3f %.3f) n=(%.3f %.3f %.3f) ty=%d\n", k, c[0], c[5], c[6], c[7], c[8], c[9], c[10], c[11], c[12], c[13], ((int*)c)[23]);
+                fprintf(log, "  [%d] o: t=%.4f r1=(%.3f %.3f %.3f) r2=(%.3f %.3f %.3f) n=(%.3f %.3f %.3f) ty=%d\n", k, o[0], o[5], o[6], o[7], o[8], o[9], o[10], o[11], o[12], o[13], ((int*)o)[23]);
+            }
+        }
+        fflush(log);
+    }
+    return result;
+}
+#endif
 
 extern br_scalar gFloat_005896d4;
 extern const br_scalar gFLOAT_00589968;

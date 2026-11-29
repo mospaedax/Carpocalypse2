@@ -7,6 +7,7 @@
 
 typedef struct {
     SDL_JoystickID which;
+    SDL_Gamepad* gamepad;
     Uint64 buttons;
     Sint16 axis_motions[SDL_GAMEPAD_AXIS_COUNT];
 } tJoystick_info;

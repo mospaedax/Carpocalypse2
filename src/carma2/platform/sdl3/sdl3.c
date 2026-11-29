@@ -161,19 +161,28 @@ void SDL3ServiceMessages(void) {
         } else if (event.type == SDL_EVENT_WINDOW_HIDDEN || event.type == SDL_EVENT_WINDOW_SHOWN) {
             gWindowShown = event.type == SDL_EVENT_WINDOW_SHOWN;
         } else if (event.type == SDL_EVENT_GAMEPAD_ADDED) {
-            if (g_Count_Joystick_infos < SDL_arraysize(g_Joystick_infos)) {
-                SDL_memset(&g_Joystick_infos[g_Count_Joystick_infos], 0, sizeof(tJoystick_info));
-                g_Count_Joystick_infos += 1;
-                g_Joystick_infos[g_Count_Joystick_infos].which = event.gdevice.which;
+            /* SDL3 only reports buttons and axes of a gamepad that has been
+             * opened, so open it here; and fill the slot before counting it,
+             * so find_gamepad_index() can see it. */
+            if (find_gamepad_index(event.gdevice.which) < 0 && g_Count_Joystick_infos < (int)SDL_arraysize(g_Joystick_infos)) {
+                tJoystick_info* info = &g_Joystick_infos[g_Count_Joystick_infos];
+
+                SDL_memset(info, 0, sizeof(tJoystick_info));
+                info->which = event.gdevice.which;
+                info->gamepad = SDL_OpenGamepad(event.gdevice.which);
+                if (info->gamepad != NULL) {
+                    g_Count_Joystick_infos += 1;
+                }
             }
         } else if (event.type == SDL_EVENT_GAMEPAD_REMOVED) {
             int index = find_gamepad_index(event.gdevice.which);
             if (index >= 0) {
+                SDL_CloseGamepad(g_Joystick_infos[index].gamepad);
                 SDL_memmove(&g_Joystick_infos[index], &g_Joystick_infos[index + 1], sizeof(tJoystick_info) * (g_Count_Joystick_infos - index - 1));
                 g_Count_Joystick_infos -= 1;
             }
         } else if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
-            int index = find_gamepad_index(event.gdevice.which);
+            int index = find_gamepad_index(event.gbutton.which);
             if (index >= 0 && event.gbutton.button < 4 * sizeof(g_Joystick_infos[index].buttons)) {
                 g_Joystick_infos[index].buttons |= 0x1 << event.gbutton.button;
             }
@@ -222,8 +231,45 @@ void PDBuildAppPath(char* pThe_path) {
     dr_dprintf("Application path '%s'", pThe_path);
 }
 
+#if defined(__ANDROID__) || defined(__linux__)
+#include <dlfcn.h>
+#include <unwind.h>
+typedef struct { int depth; } tC2_backtrace_state;
+static _Unwind_Reason_Code C2BacktraceFrame(struct _Unwind_Context* pContext, void* pArg) {
+    tC2_backtrace_state* state = pArg;
+    uintptr_t pc = _Unwind_GetIP(pContext);
+    Dl_info info;
+
+    if (pc == 0 || state->depth >= 24) {
+        return _URC_END_OF_STACK;
+    }
+    if (dladdr((void*)pc, &info) && info.dli_sname != NULL) {
+        SDL_Log("  #%02d %s+%u", state->depth, info.dli_sname, (unsigned)(pc - (uintptr_t)info.dli_saddr));
+        dr_dprintf("  #%02d %s+%u", state->depth, info.dli_sname, (unsigned)(pc - (uintptr_t)info.dli_saddr));
+    } else {
+        SDL_Log("  #%02d %p", state->depth, (void*)pc);
+    }
+    state->depth++;
+    return _URC_NO_REASON;
+}
+#endif
+
+/* Logs the call stack (logcat / DIAGNOST.TXT) so fatal errors raised by the
+ * game itself, which never reach the crash reporter, can be traced. */
+void C2LogBacktrace(const char* pWhy) {
+#if defined(__ANDROID__) || defined(__linux__)
+    tC2_backtrace_state state = { 0 };
+
+    SDL_Log("Backtrace (%s):", pWhy);
+    _Unwind_Backtrace(C2BacktraceFrame, &state);
+#else
+    (void)pWhy;
+#endif
+}
+
 void PDFatalError(const char *pThe_str) {
     dr_dprintf("FATAL ERROR: %s", pThe_str);
+    C2LogBacktrace(pThe_str != NULL ? pThe_str : "fatal error");
     if (pThe_str == NULL) {
         pThe_str = "NULL str1";
     }
@@ -469,9 +515,14 @@ int PDGetMicroseconds(void) {
 
 void PDEnterDebugger(const char *pStr) {
     dr_dprintf("PDEnterDebugger(): %s", pStr);
-    SDL_ShowCursor();
-    SDL_TriggerBreakpoint();
-    SDL_HideCursor();
+    SDL_Log("PDEnterDebugger(): %s", pStr);
+    /* The retail game carried on here; a hard breakpoint kills the process
+     * when no debugger is attached. Opt in with C2_DEBUGBREAK=1. */
+    if (SDL_getenv("C2_DEBUGBREAK") != NULL) {
+        SDL_ShowCursor();
+        SDL_TriggerBreakpoint();
+        SDL_HideCursor();
+    }
 }
 
 int PDFileUnlock(const char *pThe_path) {
@@ -528,29 +579,35 @@ static int CI_ResolveDirCaseInsensitive(const char* pPath, char* out, size_t out
         memcpy(comp, p, comp_len);
         comp[comp_len] = '\0';
         {
-            DIR* d = opendir(resolved[0] == '\0' ? "/" : resolved);
+            /* A level that cannot be listed (Android denies apps a readdir of
+             * /storage/emulated, an ancestor of their own files directory) or
+             * that has no case-insensitive match keeps its component verbatim.
+             * Stopping there instead would truncate the path and make every
+             * enumeration below it come back empty. */
+            DIR* d = opendir(resolved[0] != '\0' ? resolved : (pPath[0] == '/' ? "/" : "."));
             struct dirent* e;
-            int found = 0;
-            if (d == NULL) {
-                break;
-            }
-            while ((e = readdir(d)) != NULL) {
-                if (DRStricmp(e->d_name, comp) == 0) {
-                    size_t len = strlen(resolved);
-                    if (len == 0) {
-                        strcat(resolved, "/");
-                    } else if (resolved[len - 1] != '/') {
-                        strcat(resolved, "/");
+            char match[256];
+            size_t len;
+
+            strcpy(match, comp);
+            if (d != NULL) {
+                while ((e = readdir(d)) != NULL) {
+                    if (DRStricmp(e->d_name, comp) == 0 && strlen(e->d_name) < sizeof(match)) {
+                        strcpy(match, e->d_name);
+                        break;
                     }
-                    strcat(resolved, e->d_name);
-                    found = 1;
-                    break;
                 }
+                closedir(d);
             }
-            closedir(d);
-            if (!found) {
-                break;
+            len = strlen(resolved);
+            if (len + 1 + strlen(match) >= sizeof(resolved)) {
+                /* Too long to resolve: leave the caller's path untouched. */
+                return -1;
             }
+            if ((len == 0 && pPath[0] == '/') || (len != 0 && resolved[len - 1] != '/')) {
+                strcat(resolved, "/");
+            }
+            strcat(resolved, match);
         }
         p += comp_len;
     }

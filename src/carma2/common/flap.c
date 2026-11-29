@@ -1410,7 +1410,8 @@ C2_NAKED tPhysics_object* C2_HOOK_FASTCALL SemiDetachBit(tCar_spec* pCar, br_act
 	model = actor_user->models[0];
 	InitDetachedBitPhysicsObject(collision_info, actor, model, detach_data, car_crush, pArg6, car->collision_info);
 	if (flap_data == NULL) {
-		FUN_00437480((undefined4*)collision_info->physics_joint1, (int)detach_data, 0, (int)model, (undefined4)collision_info, (undefined4*)pArg5);
+		/* No (int) casts here: they cut the pointers to 32 bits on 64-bit builds. */
+		FUN_00437480(collision_info->physics_joint1, detach_data, NULL, model, collision_info, pArg5);
 	} else {
 		SetUpFlapJoint(collision_info->physics_joint1, flap_data, model, collision_info, pArg5, pArg7, pArg8);
 		flap_data->physics_object = collision_info;
