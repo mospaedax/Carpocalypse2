@@ -14,6 +14,8 @@ Decompilation and native port of 1998's Carmageddon 2.
 > All credit for the decompilation work goes to the original author; please report issues
 > with this fork here, not upstream.
 >
+> **Updates: this fork is updated every weekend.**
+>
 > Fork focus: Android (AYN Thor, armeabi-v7a) and Windows 32-bit x87 builds, gameplay fixes
 > (pickups/smashables, crush damage, physics stability, crashes). Some functions were ported
 > from the retail disassembly and are still being verified; test logs are only active when
