@@ -259,8 +259,48 @@ extern const br_scalar gFLOAT_00589330;
 // FUNCTION: CARMA2_HW 0x00403d60
 int C2_NAKED C2_HOOK_FASTCALL ARToggleReplay(tTurn_on_AR_callback* pTurn_on_AR_cb, tTurn_off_AR_callback* pTurn_off_AR_cb, tAfter_AR_callback* pAfter_AR_cb, tZappy_AR_callback* pZappy_AR_cb, tPreprocess_AR_callback* pPreprocess_cb, tPostProcess_AR_callback* pPostProcess_cb, int* pArg7, int* pArg8) {
 #ifndef CARPOCALYPSE2_MATCHING
+    /* Ported from the asm below (was a NOT_IMPLEMENTED stub).
+     * pArg7/pArg8: frame period / average frame period, saved on entry and restored on exit. */
+    float saved_rate;
 
-    NOT_IMPLEMENTED();
+    if (gPipe_buffer_start == NULL) {
+        return 0;
+    }
+    if (!gPed_676914) {
+        dr_dprintf("Action replay getting turned on");
+        InitializeActionReplayPix();
+        gReplay_saved_frame_period = (pArg7 != NULL) ? *pArg7 : gFrame_period;
+        gReplay_saved_average_frame_period = (pArg8 != NULL) ? *pArg8 : gFrame_period;
+        gReplay_rate = 1.f;
+        gReplay_pause_state = 1;
+        gPlay_direction = 1;
+        gLast_replay_frame_time = GetTotalTime();
+        gPipe_play_ptr = gPipe_record_ptr;
+        pTurn_on_AR_cb();
+    } else {
+        /* Fast-forward to the live end of the pipe before leaving replay mode. */
+        saved_rate = gReplay_rate;
+        gDisable_sound = 1;
+        gReplay_rate = 100.f;
+        ARDoActionReplay(0x7fffffff, (tARDoActionReplay_step_callback*)pZappy_AR_cb,
+            (tARDoActionReplay_frame_callback*)pPreprocess_cb, (tARDoActionReplay_frame_callback*)pPostProcess_cb);
+        gDisable_sound = 0;
+        gReplay_rate = saved_rate;
+        S3SetSampleFilterCallbacks(NULL, NULL);
+        pTurn_off_AR_cb();
+        if (pArg7 != NULL) {
+            *pArg7 = gReplay_saved_frame_period;
+        }
+        if (pArg8 != NULL) {
+            *pArg8 = gReplay_saved_average_frame_period;
+        }
+        MovieStopRecordingIfNecessary();
+        dr_dprintf("Action replay getting turned off");
+        DisposeReplayPixelmaps();
+    }
+    gPed_676914 = !gPed_676914;
+    pAfter_AR_cb();
+    return 1;
 #else
     __asm {
             push ecx

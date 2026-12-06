@@ -342,8 +342,41 @@ extern char gMatchString_00595ea0[];
 // FUNCTION: CARMA2_HW 0x00456af0
 void C2_NAKED C2_HOOK_FASTCALL DoEnvSound(tSpecial_volume* pVolume, br_vector3* pP, tSpecial_volume_soundfx_type pType, tSpecial_volume_soundfx_data* pSound_data, float pSound_dist, br_vector3 *pSound_dir) {
 #ifndef CARPOCALYPSE2_MATCHING
+    /* Ported from the asm below (was a NOT_IMPLEMENTED stub). */
+    br_vector3 pos;
+    br_vector3 n;
+    br_scalar len;
 
-    NOT_IMPLEMENTED();
+    if (!gAmbient_sound || (int)pType == -1) {
+        return;
+    }
+    if ((int)pType == 0) {
+        /* Sound comes from the volume boundary, pSound_dist away along -pSound_dir. */
+        if (pSound_dist == 0.f) {
+            pos = *pP;
+        } else {
+            len = sqrtf(pSound_dir->v[0] * pSound_dir->v[0] + pSound_dir->v[1] * pSound_dir->v[1] + pSound_dir->v[2] * pSound_dir->v[2]);
+            if (len > 2.38418579e-7f) {
+                len = (br_scalar)(1.0 / len);
+                n.v[0] = pSound_dir->v[0] * len;
+                n.v[1] = pSound_dir->v[1] * len;
+                n.v[2] = pSound_dir->v[2] * len;
+            } else {
+                n.v[0] = 1.f;
+                n.v[1] = 0.f;
+                n.v[2] = 0.f;
+            }
+            pos.v[0] = pP->v[0] - pSound_dist * n.v[0];
+            pos.v[1] = pP->v[1] - pSound_dist * n.v[1];
+            pos.v[2] = pP->v[2] - pSound_dist * n.v[2];
+        }
+    } else {
+        pos.v[0] = SRandomPosNeg(10.f) + pP->v[0];
+        pos.v[1] = SRandomPosNeg(10.f) + pP->v[1];
+        pos.v[2] = SRandomPosNeg(10.f) + pP->v[2];
+    }
+    DoAnEnvironmentalSound(pVolume, (tEnvironment_sound_generator_info*)pSound_data,
+        (int)((10.f - pSound_dist) * 255.f * 0.1f), &pos);
 #else
     __asm {
             mov eax, dword ptr [gAmbient_sound]
@@ -486,8 +519,78 @@ void C2_NAKED C2_HOOK_FASTCALL DoEnvSound(tSpecial_volume* pVolume, br_vector3* 
 // FUNCTION: CARMA2_HW 0x00456c60
 void C2_NAKED C2_HOOK_FASTCALL DoAnEnvironmentalSound(void* pSrc_object, tEnvironment_sound_generator_info* pEnv_info, int pVolume, br_vector3* pPos) {
 #ifndef CARPOCALYPSE2_MATCHING
+    /* Ported from the asm below (was a NOT_IMPLEMENTED stub).
+     * pEnv_info starts with a tSpecial_volume_soundfx_data (callers also pass one directly). */
+    tSpecial_volume_soundfx_data* fx = &pEnv_info->soundfx;
+    tU32 now;
+    int play;
+    int i;
+    int free_slot;
+    int pitch;
+    int sound;
+    tEnvironment_sound_source* slot;
 
-    NOT_IMPLEMENTED();
+    now = GetTotalTime();
+    play = 0;
+    switch ((int)fx->periodicity) {
+    case 0: /* random gap */
+        if (now >= (tU32)fx->field_0xc) {
+            play = 1;
+            fx->field_0xc = now + IRandomBetween(fx->random.min_gap, fx->random.max_gap);
+        }
+        break;
+    case 1: /* periodic */
+        if (now >= (tU32)fx->field_0xc) {
+            play = 1;
+            if (now - (tU32)fx->field_0xc > (tU32)fx->period) {
+                fx->field_0xc = now + fx->period;
+            } else {
+                fx->field_0xc = fx->field_0xc + fx->period;
+            }
+        }
+        break;
+    case 2: /* continuous: keep a looping 3D source attached to this object */
+        free_slot = -1;
+        slot = NULL;
+        for (i = 0; i < 5; i++) {
+            if (gEnvironment_sound_sources[i].field_0x10 == 1 && gEnvironment_sound_sources[i].field_0x14 == pSrc_object) {
+                slot = &gEnvironment_sound_sources[i];
+                break;
+            }
+            if (gEnvironment_sound_sources[i].field_0x10 == 0) {
+                free_slot = i;
+            }
+        }
+        if (slot == NULL && free_slot >= 0) {
+            slot = &gEnvironment_sound_sources[free_slot];
+            slot->field_0x10 = 1;
+            slot->field_0x14 = pSrc_object;
+        }
+        if (slot != NULL) {
+            slot->position = *pPos;
+            slot->field_0x18 = 1;
+            pitch = IRandomPosNeg(fx->max_deviation) + 0x10000;
+            S3UpdateSoundSource(gCar_outlet,
+                (tU16)fx->sound_alternatives[IRandomBetween(0, fx->count_sound_alternatives - 1)],
+                slot->source, -1.f, -1, -1, pVolume, pitch, -1);
+        }
+        gINT_0079e140 = 1;
+        break;
+    default:
+        break;
+    }
+    if (!play) {
+        return;
+    }
+    pitch = IRandomPosNeg(fx->max_deviation) + 0x10000;
+    sound = (tU16)fx->sound_alternatives[IRandomBetween(0, fx->count_sound_alternatives - 1)];
+    if (!gSound_enabled) {
+        return;
+    }
+    if (pVolume != 0 && sound != 1000 && !(sound >= 3000 && sound <= 3007) && !(sound >= 5300 && sound <= 5320)) {
+        PipeSingleSound(gCar_outlet, sound, pVolume, 0, pitch, pPos);
+    }
+    S3StartSound3D(gCar_outlet, sound, pPos, &gZero_v__car, 1, pVolume, pitch, 0x10000);
 #else
     __asm {
             push ebx

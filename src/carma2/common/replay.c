@@ -89,7 +89,7 @@ int gReplay_timeline_y[2] = {184, 446};
 tReplay_headup_graphics gReplay_headup_graphics;
 
 // GLOBAL: CARMA2_HW 0x006a2378
-int gUnk_006a2378;
+float gUnk_006a2378; /* replay rate saved across a one-frame stop on direction reversal */
 
 // GLOBAL: CARMA2_HW 0x006a237c
 tU32 gUnk_006a237c;
@@ -1023,10 +1023,220 @@ void C2_HOOK_FASTCALL DoActionReplay(tU32 pFrame_period) {
 }
 
 // FUNCTION: CARMA2_HW 0x004e69b0
+#ifndef CARPOCALYPSE2_MATCHING
+/* Retail data (CARMA2_HW 0x0065fbf8 / 0x0065fc20; zero placeholders in matching_globals.c):
+ * key code produced by each on-screen replay button, and the buttons' rectangles
+ * (left, top, right, bottom) for each graf data set (320x200, 640x480). */
+static const int gReplay_button_keys[9] = { 88, 85, 59, 106, 58, 87, 90, 76, 75 };
+static const int gReplay_button_rects[2][9][4] = {
+    {
+        { 268, 156, 278, 174 }, { 279, 150, 289, 160 }, { 279, 170, 289, 180 },
+        { 281, 160, 298, 170 }, { 290, 170, 300, 180 }, { 290, 150, 300, 160 },
+        { 301, 156, 311, 174 }, { 239, 168, 251, 180 }, { 254, 168, 266, 180 },
+    },
+    {
+        { 519, 395, 543, 419 }, { 542, 372, 566, 396 }, { 545, 418, 569, 442 },
+        { 555, 395, 579, 419 }, { 566, 418, 590, 442 }, { 569, 372, 593, 396 },
+        { 595, 395, 619, 419 }, { 447, 415, 471, 439 }, { 481, 417, 505, 441 },
+    },
+};
+extern int gReal_graf_data_index;
+extern int gRecording_mouse_disabled;
+static int gReplay_mouse_was_down;      /* CARMA2_HW 0x006a23cc */
+static tU32 gReplay_rate_key_time;      /* CARMA2_HW 0x006a23d0 */
+#endif
+
 void C2_NAKED C2_HOOK_FASTCALL PollActionReplayControls(tU32 *pFrame_period, tU32* pAverage_frame_period) {
 #ifndef CARPOCALYPSE2_MATCHING
+    /* Ported from the asm below (Ghidra + asm; was a NOT_IMPLEMENTED stub). */
+    tU32 now;
+    float old_rate;
+    int prev_key;
+    int edge;
+    int i;
+    int x;
+    int y;
+    int graf;
 
-    NOT_IMPLEMENTED();
+    EdgeTriggerModeOff();
+    now = PDGetTotalTime();
+    old_rate = ARGetReplayRate();
+    prev_key = gKey_down;
+    gKey_down = PDAnyKeyDown();
+    edge = prev_key == -1 || prev_key == 4;
+
+    if (edge && KeyIsDown(0x3a)) {
+        DRS3StopAllOutletSoundsExceptCDA();
+        if (gPed_676914) {
+            RenderAFrame(1);
+            RenderAFrame(1);
+        }
+        if (!ARToggleReplay(TurnOnActionReplay, TurnOffActionReplay, AfterActionReplay,
+                DoZappyActionReplayHeadups, PreProcess, PostProcess, (int*)pFrame_period, (int*)pAverage_frame_period)) {
+            NewTextHeadupSlot(4, 0, 1000, -4, GetMiscString(eMiscString_action_replay_unavailable));
+        }
+        return;
+    }
+
+    /* on-screen replay buttons */
+    if (gKey_down == -1) {
+        if ((edge || prev_key == 0x55 || prev_key == 0x57 || prev_key == 0x4c) && EitherMouseButtonDown()) {
+            GetMousePosition(&x, &y);
+            graf = gReal_graf_data_index;
+            if (graf < 0 || graf > 1) {
+                graf = 1;
+            }
+            for (i = 0; i < 9; i++) {
+                if (x >= gReplay_button_rects[graf][i][0] && y >= gReplay_button_rects[graf][i][1]
+                    && x < gReplay_button_rects[graf][i][2] && y < gReplay_button_rects[graf][i][3]) {
+                    gKey_down = gReplay_button_keys[i];
+                    break;
+                }
+            }
+            if (i == 9 && !gReplay_mouse_was_down) {
+                PickActionReplayManualCameraTarget(x, y, 0.f);
+            }
+            gReplay_mouse_was_down = 1;
+        } else {
+            gReplay_mouse_was_down = 0;
+        }
+    } else {
+        gMouse_in_use = 0;
+    }
+
+    if (gKey_down == 0x4b && edge) {
+        MovieRecordButtonPressed();
+    } else if (gKey_down == 0x4c) {
+        gReplay_show_controls = 1;
+        if (prev_key != 0x4c) {
+            ChangeCameraType();
+            gUnk_006a23c8 = PDGetTotalTime();
+        }
+    } else {
+        gReplay_show_controls = 0;
+    }
+
+    if ((gKey_down == 0x56 || gKey_down == 0x6a) && edge) {
+        ARSetPause(!ARReplayPauseState());
+    } else if ((gKey_down == 0x51 || gKey_down == 0x32) && edge) {
+        ARSetReplayDirection((float)-ARGetReplayDirection());
+        if (ARReplayPauseState()) {
+            ARSetPause(0);
+        }
+    }
+
+    if (gKey_down == 0x52 && edge) {
+        /* single frame back */
+        ARSetReplayRate(-1.f);
+        ARSetReplayDirection(-1.f);
+        gSingle_frame_mode = 1;
+    } else if (gKey_down == 0x54 && edge) {
+        /* single frame forward */
+        ARSetReplayRate(1.f);
+        ARSetReplayDirection(1.f);
+        gSingle_frame_mode = 1;
+    } else if (gKey_down == 0x55 || gKey_down == 0x44) {
+        /* fast rewind, accelerating while held */
+        if (ARGetReplayRate() > -1.2) {
+            ARSetReplayRate(-1.2f);
+        }
+        if (gReplay_rate_key_time != 0) {
+            ARSetReplayRate((float)(ARGetReplayRate() - (double)(tU32)(now - gReplay_rate_key_time) * 0.002));
+        }
+        if (ARGetReplayRate() < -8.f) {
+            ARSetReplayRate(-8.f);
+        }
+    } else if (gKey_down == 0x57 || gKey_down == 0x45) {
+        /* fast forward, accelerating while held */
+        if (ARGetReplayRate() < 1.2) {
+            ARSetReplayRate(1.2f);
+        }
+        if (gReplay_rate_key_time != 0) {
+            ARSetReplayRate((float)(ARGetReplayRate() - (double)(tU32)(now - gReplay_rate_key_time) * -0.002));
+        }
+        if (ARGetReplayRate() > 8.f) {
+            ARSetReplayRate(8.f);
+        }
+    } else if (gKey_down == 0x3b) {
+        ARSetReplayRate(-1.f);
+        ARSetReplayDirection(-1.f);
+        ARSetPause(0);
+    } else if (gKey_down == 0x3a) {
+        ARSetReplayRate(1.f);
+        ARSetReplayDirection(1.f);
+        ARSetPause(0);
+    } else if (ARReplayPauseState()) {
+        ARSetReplayRate(0.f);
+    } else {
+        ARSetReplayRate((float)ARGetReplayDirection());
+    }
+
+    if ((gKey_down == 0x58 || gKey_down == 0x42) && edge) {
+        /* jump to the end of the replay */
+        gTime_of_last_zappy_headups = 0;
+        if (gNoTransients) {
+            gRecording_mouse_disabled = 1;
+        }
+        RenderAFrame(1);
+        RenderAFrame(1);
+        FUN_00403c70((tARDoActionReplay_step_callback*)DoZappyActionReplayHeadups,
+            (tARDoActionReplay_frame_callback*)PreProcess, (tARDoActionReplay_frame_callback*)PostProcess);
+        if (gNoTransients) {
+            gRecording_mouse_disabled = 0;
+        }
+        ARSetReplayRate(1.f);
+        MungeCarGraphics(gFrame_period);
+        GrooveThoseDelics();
+        ARSetReplayRate(0.f);
+        ARSetReplayDirection(1.f);
+        ARSetPause(1);
+    } else if ((gKey_down == 0x5a || gKey_down == 0x43) && edge) {
+        /* jump to the start of the replay */
+        gTime_of_last_zappy_headups = 0;
+        if (gNoTransients) {
+            gRecording_mouse_disabled = 1;
+        }
+        RenderAFrame(1);
+        RenderAFrame(1);
+        FUN_00403210((tARDoActionReplay_step_callback*)DoZappyActionReplayHeadups,
+            (tARDoActionReplay_frame_callback*)PreProcess, (tARDoActionReplay_frame_callback*)PostProcess);
+        if (gNoTransients && !GetNextReplayRecordState()) {
+            gRecording_mouse_disabled = 0;
+        }
+        ARSetReplayRate(-1.f);
+        MungeCarGraphics(gFrame_period);
+        GrooveThoseDelics();
+        ARSetReplayRate(0.f);
+        ARSetReplayDirection(-1.f);
+        ARSetPause(1);
+    }
+
+    if (gUnk_006a2378 != 0.f) {
+        ARSetReplayRate(gUnk_006a2378);
+        gUnk_006a2378 = 0.f;
+    }
+    if (ARGetReplayRate() * old_rate < 0.f) {
+        /* direction reversal: stop for one frame */
+        gUnk_006a2378 = ARGetReplayRate();
+        ARSetReplayRate(0.f);
+    } else {
+        gUnk_006a2378 = 0.f;
+    }
+    if (old_rate != 0.f) {
+        gFrame_period = (tU32)(int)(ARGetReplayRate() / old_rate * (int)gFrame_period);
+    }
+    if (fabs(ARGetReplayRate()) < 1.2) {
+        gReplay_rate_key_time = 0;
+    } else {
+        gReplay_rate_key_time = now;
+    }
+    if (old_rate <= 0.f && ARGetReplayRate() > 0.f) {
+        ARGoForwards();
+        return;
+    }
+    if (old_rate >= 0.f && ARGetReplayRate() < 0.f) {
+        ARGoBackwards();
+    }
 #else
     __asm {
             sub esp, 0x18

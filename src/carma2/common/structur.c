@@ -245,8 +245,59 @@ void C2_HOOK_FASTCALL RecordAPOAndCredits(void) {
 // FUNCTION: CARMA2_HW 0x004e3440
 int C2_NAKED C2_HOOK_FASTCALL DoPostRace(tRace_result pRace_result) {
 #ifndef CARPOCALYPSE2_MATCHING
+    /* Ported from the asm below (was a NOT_IMPLEMENTED stub).
+     * NOTE: tRace_list_spec.count_opponents is really "races finished" (see loadsave.c). */
+    int i;
+    int least_index;
+    int least_count;
+    tRace_group_spec* group;
 
-    NOT_IMPLEMENTED();
+    if (pRace_result != eRace_over_3) {
+        if (!gNo_credits_APO_restore) {
+            gProgram_state.credits = gMoney_pre_race;
+            gProgram_state.current_car.power_up_levels[0] = gAPO_pre_race[0];
+            gProgram_state.current_car.power_up_levels[1] = gAPO_pre_race[1];
+            gProgram_state.current_car.power_up_levels[2] = gAPO_pre_race[2];
+        }
+        return 0;
+    }
+    gCurrent_race.race_spec->count_opponents++;
+    if (gProgram_state.game_completed) {
+        gProgram_state.current_race_index = IRandomBetween(0, gNumber_of_races - 1);
+        gCurrent_race_group = gRace_list[gProgram_state.current_race_index].group;
+        return 0;
+    }
+    if (gCurrent_race.race_spec->is_boundary) {
+        /* Mission completed: move on to the next race group. */
+        gIs_boundary_race = 0;
+        gCurrent_race_group++;
+        if (gCurrent_race_group - gRace_groups >= gCountRaceGroups) {
+            gProgram_state.game_completed = 1;
+            DoGameCompletedAnimation();
+            FrontEndProcessMenus(kFrontend_menu_credits);
+            gProgram_state.current_race_index = IRandomBetween(0, gNumber_of_races - 1);
+            gCurrent_race_group = gRace_list[gProgram_state.current_race_index].group;
+            return 1;
+        }
+        gProgram_state.current_race_index = gCurrent_race_group->races - gRace_list;
+        return 0;
+    }
+    group = gCurrent_race_group;
+    least_count = 10000;
+    least_index = 0;
+    for (i = 0; i < group->count_races; i++) {
+        if (group->races[i].count_opponents < least_count) {
+            least_count = group->races[i].count_opponents;
+            least_index = i;
+        }
+    }
+    if (least_count != 0) {
+        /* Every race of the group done at least once: the mission is next. */
+        gIs_boundary_race = 1;
+        gProgram_state.current_race_index = group->mission - gRace_list;
+    } else {
+        gProgram_state.current_race_index = &group->races[least_index] - gRace_list;
+    }
     return 0;
 #else
     __asm {

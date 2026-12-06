@@ -16507,8 +16507,137 @@ void C2_HOOK_FASTCALL SetPanningFieldOfView(void) {
 // FUNCTION: CARMA2_HW 0x0040ef90
 void C2_NAKED C2_HOOK_FASTCALL FrozenCamera(tCar_spec* pCar, tU32 pTime) {
 #ifndef CARPOCALYPSE2_MATCHING
+    /* Ported from the asm below (Ghidra + asm; was a NOT_IMPLEMENTED stub).
+     * Action-replay manual camera: bit3/bit4 = yaw (both = reset behind the car),
+     * bit0 selects vertical instead of dolly for bit1/bit2. */
+    br_vector3 old_pos;
+    br_vector3* target;
+    br_vector3* cam_pos;
+    br_vector3 local;
+    br_vector3 n;
+    br_scalar t;
+    br_scalar min_dist;
+    br_scalar hdist;
+    br_scalar step;
+    br_scalar len;
+    br_scalar dx, dz;
+    tU8* collision = (tU8*)pCar->collision_info;
 
-    NOT_IMPLEMENTED();
+    if (gCamera_key_flags.field_0x0_bit3 && gCamera_key_flags.field_0x0_bit4) {
+        InitialiseExternalCamera();
+        GeneralisedPositionExternalCamera(pCar, &pCar->car_master_actor->t.t.mat,
+            &pCar->pos, pCar->speed, pCar->speedo_speed, &pCar->direction, &pCar->collision_info->omega, pTime);
+        gAction_replay_manual_camera_target_type = 0;
+    } else if (gCamera_key_flags.field_0x0_bit3) {
+        gManual_camera_yaw = gManual_camera_yaw - gManual_camera_turn_step;
+    } else if (gCamera_key_flags.field_0x0_bit4) {
+        gManual_camera_yaw = gManual_camera_yaw - gManual_camera_reverse_step;
+    } else {
+        gManual_camera_yaw = 0.f;
+    }
+    cam_pos = &gCamera->t.t.translate.t;
+    if (!gCamera_key_flags.field_0x0_bit0) {
+        gManual_camera_vertical = 0.f;
+        if (!gCamera_key_flags.field_0x0_bit1 && !gCamera_key_flags.field_0x0_bit2) {
+            gManual_camera_dolly = 0.f;
+        } else {
+            if (gCamera_key_flags.field_0x0_bit1) {
+                gManual_camera_dolly = gManual_camera_dolly - gManual_camera_reverse_step;
+            }
+            if (gCamera_key_flags.field_0x0_bit2) {
+                gManual_camera_dolly = gManual_camera_dolly - gManual_camera_turn_step;
+            }
+        }
+    } else {
+        gManual_camera_dolly = 0.f;
+        if (!gCamera_key_flags.field_0x0_bit1 && !gCamera_key_flags.field_0x0_bit2) {
+            gManual_camera_vertical = 0.f;
+        } else {
+            if (gCamera_key_flags.field_0x0_bit1) {
+                gManual_camera_vertical = gManual_camera_vertical - gManual_camera_reverse_step;
+                if (cam_pos->v[1] > *(br_scalar*)(collision + 0xb4) - gManual_camera_min_height) {
+                    gManual_camera_vertical = 0.f;
+                }
+            }
+            if (gCamera_key_flags.field_0x0_bit2) {
+                gManual_camera_vertical = gManual_camera_vertical - gManual_camera_turn_step;
+            }
+        }
+    }
+    old_pos = *cam_pos;
+    t = (br_scalar)pTime;
+    min_dist = 0.2f;
+    cam_pos->v[1] = gManual_camera_vertical * t + cam_pos->v[1];
+    switch (gAction_replay_manual_camera_target_type) {
+    case 0:
+    default: /* RETAIL: other values use a garbage pointer */
+        min_dist = *(br_scalar*)(collision + 0x38) - *(br_scalar*)(collision + 0x2c);
+        target = &pCar->pos;
+        break;
+    case 1:
+        target = &gAction_replay_manual_camera_target_position;
+        break;
+    case 2:
+        target = &gAction_replay_manual_camera_target_position;
+        BrMatrix34ApplyP(target,
+            (br_vector3*)((tU8*)gAction_replay_manual_camera_target_car->collision_info + 0x14),
+            &gAction_replay_manual_camera_target_car->car_master_actor->t.t.mat);
+        break;
+    case 3:
+        target = &gAction_replay_manual_camera_target_position;
+        if ((*((tU8*)gAction_replay_manual_camera_target_pedestrian + 8) & 1) != 0) {
+            br_scalar* b = (br_scalar*)**(tU8***)gAction_replay_manual_camera_target_pedestrian;
+
+            /* centre of the pedestrian's bounds (floats at +0x34..+0x48) */
+            local.v[0] = (br_scalar)((b[0x34 / 4] + b[0x40 / 4]) * 0.5);
+            local.v[1] = (br_scalar)((b[0x38 / 4] + b[0x44 / 4]) * 0.5);
+            local.v[2] = (br_scalar)((b[0x3c / 4] + b[0x48 / 4]) * 0.5);
+            BrMatrix34ApplyP(target, &local, &gAction_replay_manual_camera_target_character_actor->t.t.mat);
+        }
+        break;
+    }
+    dx = cam_pos->v[0] - target->v[0];
+    dz = cam_pos->v[2] - target->v[2];
+    hdist = sqrtf(dx * dx + dz * dz);
+    if (gManual_camera_dolly != 0.f) {
+        /* move along the camera's horizontal view axis, never closer than min_dist */
+        n.v[0] = gCamera->t.t.mat.m[2][0];
+        n.v[2] = gCamera->t.t.mat.m[2][2];
+        step = gManual_camera_dolly * t;
+        len = sqrtf(n.v[0] * n.v[0] + n.v[2] * n.v[2]);
+        if (len > 2.38418579e-7f) {
+            len = (br_scalar)(1.0 / len);
+            n.v[0] = len * n.v[0];
+            n.v[1] = 0.f;
+            n.v[2] = len * n.v[2];
+        } else {
+            n.v[0] = 1.f;
+            n.v[1] = 0.f;
+            n.v[2] = 0.f;
+        }
+        if (hdist - step < min_dist) {
+            step = hdist - min_dist;
+        }
+        step = -step;
+        cam_pos->v[0] = n.v[0] * step + cam_pos->v[0];
+        cam_pos->v[1] = n.v[1] * step + cam_pos->v[1];
+        cam_pos->v[2] = n.v[2] * step + cam_pos->v[2];
+    }
+    if (gManual_camera_yaw != 0.f) {
+        /* orbit around the target */
+        BrVector3Sub(cam_pos, cam_pos, target);
+        BrMatrix34PostRotateY(&gCamera->t.t.mat, (br_angle)(int)(gManual_camera_yaw * t / hdist * 10430.378350470453));
+        BrVector3Add(cam_pos, target, cam_pos);
+    }
+    CollideCameraWithOtherCars(target, cam_pos);
+    CollideCamera2(&old_pos, cam_pos, NULL, 1, pCar->collision_info);
+    if (gCamera_has_collided) {
+        gManual_camera_yaw = 0.f;
+        gManual_camera_dolly = 0.f;
+        gManual_camera_vertical = 0.f;
+        *cam_pos = old_pos;
+    }
+    PointCameraAtCar(target, &gCamera->t.t.mat, 1.f);
 #else
     __asm {
             sub esp, 0x28
