@@ -7422,6 +7422,8 @@ void C2_HOOK_FASTCALL WeightedFindNearestNodeAndSection(tCar_spec* pCar, br_vect
         a.v[1] *= pWeight;
         BrVector3Sub(&p, pActor_coords, start);
         p.v[1] *= pWeight;
+        /* retail (inlined in 0x4a82d0): nearest finish node, nearest start node,
+         * then nearest perpendicular foot on a section */
         the_distance_squared = Vector3DistanceSquared(&p, &a);
         if (the_distance_squared < closest_distance_squared) {
             if (pCar != NULL) {
@@ -7429,7 +7431,7 @@ void C2_HOOK_FASTCALL WeightedFindNearestNodeAndSection(tCar_spec* pCar, br_vect
             } else {
                 *pNearest_node = gProgram_state.AI_vehicles.path_sections[section_no].node_indices[1];
             }
-            nearest_section = section_no + 0;
+            nearest_section = section_no;
             closest_distance_squared = the_distance_squared;
         }
         the_distance_squared = BrVector3LengthSquared(&p);
@@ -7445,10 +7447,17 @@ void C2_HOOK_FASTCALL WeightedFindNearestNodeAndSection(tCar_spec* pCar, br_vect
         length_squared_a = BrVector3LengthSquared(&a);
         if (length_squared_a >= 0.0001f) {
             t = BrVector3Dot(&p, &a) / length_squared_a;
-            if (t >= 0 && t <= 1.f) {
-                *pNearest_node_section_no = section_no;
-                *pT = t;
-                nearest_node_distance_squared = the_distance_squared;
+            if (t >= 0.f && t <= 1.f) {
+                br_vector3 foot;
+
+                BrVector3Scale(&foot, &a, t);
+                BrVector3Sub(&foot, &p, &foot);
+                the_distance_squared = BrVector3LengthSquared(&foot);
+                if (the_distance_squared < nearest_node_distance_squared) {
+                    *pNearest_node_section_no = section_no;
+                    *pT = t;
+                    nearest_node_distance_squared = the_distance_squared;
+                }
             }
         }
     }
@@ -7479,7 +7488,7 @@ tS16 C2_NAKED C2_HOOK_FASTCALL FindNearestGeneralSection(tCar_spec* pCar, const 
             &gProgram_state.AI_vehicles.path_nodes[gProgram_state.AI_vehicles.path_sections[nearest_node_section_no].node_indices[0]].pos);
     }
     if (nearest_node >= 0) {
-        BrVector3Copy(pIntersect, pCar != NULL ? &pCar->my_trail.trail_nodes[nearest_node] : &gProgram_state.AI_vehicles.path_nodes[nearest_node_section_no].pos);
+        BrVector3Copy(pIntersect, pCar != NULL ? &pCar->my_trail.trail_nodes[nearest_node] : &gProgram_state.AI_vehicles.path_nodes[nearest_node].pos);
     } else {
         BrVector3Scale(pIntersect, &delta, t);
         BrVector3Accumulate(pIntersect, &gProgram_state.AI_vehicles.path_nodes[gProgram_state.AI_vehicles.path_sections[nearest_node_section_no].node_indices[0]].pos);
@@ -9650,7 +9659,8 @@ int C2_HOOK_FASTCALL TimeToBeBrakingWhenStruggling(tOpponent_spec* pOpponent_spe
 void C2_HOOK_FASTCALL SetCurvature(tCar_spec* pCar_spec, float pCurvature) {
 
     float error = pCurvature - pCar_spec->curvature;
-    float max_error = gFrame_period_for_this_munging * 5.f / 1000.f;
+    /* retail (inlined in ProcessFollowPath 0x4af960): 0.0005 per ms (gMatchDouble_0058a608) */
+    float max_error = gFrame_period_for_this_munging * 0.0005f;
     if (error > max_error) {
         pCar_spec->curvature += max_error;
     } else if (error < -max_error) {
@@ -9682,7 +9692,8 @@ int C2_HOOK_FASTCALL NearestSectionInStraight(const br_vector2* pPos2d, const br
 
     BrVector2Sub(&dir, pFinish2d, pStart2d);
     BrVector2Sub(&rel_pos, pPos2d, pStart2d);
-    unknown = BrVector2Dot(&dir, &rel_pos) / BrVector2Dot(&dir, &dir);
+    /* retail (inlined at 0x4b1200): distance along the straight, dot / |dir| */
+    unknown = BrVector2Dot(&dir, &rel_pos) / BrVector2Length(&dir);
     cumLength = 0.f;
     for (;;) {
         tS16 prev_section;
@@ -9907,7 +9918,8 @@ tFollow_path_result C2_NAKED C2_HOOK_FASTCALL ProcessFollowPath(tOpponent_spec* 
             BrVector2Sub(&delta, &oppo_pos2d, &data->field_0x40);
             unk1 = (BrVector2Length(&delta) - data->field_0x48) / data->corner_width;
             if (speed > BR_SCALAR_EPSILON) {
-                unk2 = BrVector2Dot(&v2d, &delta) / data->field_0x48 * speed;
+                /* retail 0x4b02b8: dot(v, delta) / (radius * speed) */
+                unk2 = BrVector2Dot(&v2d, &delta) / (data->field_0x48 * speed);
             } else {
                 unk2 = 0.f;
             }
@@ -9929,12 +9941,14 @@ tFollow_path_result C2_NAKED C2_HOOK_FASTCALL ProcessFollowPath(tOpponent_spec* 
             if (l <= BR_SCALAR_EPSILON) {
                 unk1 = 0.f;
             } else {
-                unk1 = Vector2Cross(&oppo_pos_rel, &delta) / l;
+                /* retail 0x4b01e0: distance along the straight; inside it, the
+                 * lateral offset normalised by the road width */
+                unk1 = BrVector2Dot(&delta, &oppo_pos_rel) / l;
                 if (unk1 > 0.f) {
                     if (unk1 > l) {
                         unk1 -= l;
                     } else {
-                        unk1 /= l;
+                        unk1 = Vector2Cross(&oppo_pos_rel, &delta) / (width * l);
                     }
                 }
             }
@@ -9946,7 +9960,7 @@ tFollow_path_result C2_NAKED C2_HOOK_FASTCALL ProcessFollowPath(tOpponent_spec* 
                 unk3 = 0.f;
             }
         }
-        if (unk1 <= 1.f) {
+        if (fabsf(unk1) <= 1.f) {
             data->field_0x08 = 0;
             if (pOpponent_spec->follow_path_data.desired_speed > 6.f) {
                 pOpponent_spec->follow_path_data.desired_speed += (6.f - pOpponent_spec->follow_path_data.desired_speed) * fabsf(unk2);
@@ -14685,10 +14699,15 @@ void C2_HOOK_FASTCALL ProcessCompleteRace(tOpponent_spec* pOpponent_spec, tProce
             DoNotDprintf_opponent("%s: Giving up following race path because ran out of race path", pOpponent_spec->car_spec->driver_name);
             NewObjective(pOpponent_spec, eOOT_get_near_player);
         } else {
+            /* retail 0x4aa97a: eFPR_OK -> nothing; end of path -> new objective and
+             * objective complete; given up -> recalc route and restart */
             switch (ProcessFollowPath(pOpponent_spec, ePOC_run, 0, 0, 0)) {
+            case eFPR_OK:
+                break;
             case eFPR_end_of_path:
                 DoNotDprintf_opponent("%s: Giving up following race path because ran out of race path", pOpponent_spec->car_spec->driver_name);
                 NewObjective(pOpponent_spec, eOOT_get_near_player);
+                ObjectiveComplete(pOpponent_spec);
                 break;
             case eFPR_given_up:
                 ClearOpponentsProjectedRoute(pOpponent_spec);
