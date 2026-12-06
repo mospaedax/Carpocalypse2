@@ -54,6 +54,10 @@ Decompilation and native port of 1998's Carmageddon 2.
   dialogs, debug menus, network play.
 
 **Android (AYN Thor)**
+- Plan: the next Thor APK will be released once the game is 100% faithful to the original
+  (fidelity work is tested on PC in the meantime).
+- That release will use the Thor's second screen: a lighter in-game HUD on the main screen,
+  with more detailed information (map, damage, race info...) on the second screen.
 - Image is stretched on the Thor screen; controls/feel still being tuned.
 
 ### Fork log
