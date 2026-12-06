@@ -35,6 +35,8 @@ Decompilation and native port of 1998's Carmageddon 2.
 - 64-bit builds still use simplified collision code (32-bit builds use the original algorithms).
 
 **AI (opponents, cops, pedestrians)**
+- Opponents now follow the race path (see log below) but still run wide in some corners. The
+  corner logic matches the original; the suspect is now the car's physical response to steering.
 - Opponent behaviours ported from assembly (pursue, get near player, rematerialise) still need
   to be verified against the original game.
 - Opponents occasionally get launched by wall/explosive contacts.
@@ -45,10 +47,25 @@ Decompilation and native port of 1998's Carmageddon 2.
 - Race-start camera dive (top-down grid view into the car) to check against the original.
 - Skid marks are ported but not visually verified.
 - Spatial (3D) sound service is still empty.
-- Remaining stubs: `FlyCar` (cheat), `FrozenCamera`, some joystick functions.
+- Newly ported, not yet play-tested: career progression after a race (`DoPostRace`),
+  environmental sounds, drones (planes/vehicles on paths), action replay controls and
+  frozen camera.
+- Remaining stubs: `FlyCar` (cheat), some joystick functions, quit/options confirmation
+  dialogs, debug menus, network play.
 
 **Android (AYN Thor)**
 - Image is stretched on the Thor screen; controls/feel still being tuned.
+
+### Fork log
+
+**2026-12-06**
+- Fixed a memory leak in the SDL3 GPU renderer (~1.3 MB/s, the game ran out of memory and
+  froze after a few minutes).
+- Opponent AI: fixed the route being recalculated every frame, the wrong nearest path section
+  at the start, and the steering maths in `ProcessFollowPath`. Opponents now drive along the
+  track instead of heading into walls.
+- Ported the remaining single-player functions listed above (untested).
+- Note: in-race repair is **Backspace**; Delete/End/PgDn buy APO upgrades (50000 credits).
 
 **Method**
 - Each fix is compared with the original game (gameplay recordings, retail disassembly and
