@@ -28,7 +28,13 @@ Decompilation and native port of 1998's Carmageddon 2.
   and a wall gets huge impulses and is thrown too far, with excessive damage). The isolated
   solver pieces match the original; the remaining suspect is the multi-body contact loop
   (`SetUpQuickHingeData` / `DoCollisions`).
-- Car shaking/jitter reported after collisions (even after repair) — not yet reproduced in tests.
+- Car shaking when stopped: cause found (stale `rotate_omega` used by the between-frame
+  interpolation, because the simplified `MoveJointedObject` never called `RotateObject`). Fix in
+  place but **not yet validated**: the game froze right after it, in collision detection
+  (`FUN_004c5220` <- `FUN_004c3b60` <- `SetUpQuickHingeData`). Next step: A/B to see if the
+  `RotateObject` call causes the freeze.
+- Car launched too high/far when hitting angular scenery: friction pass rewritten from the
+  original (2026-12-13), to be play-tested.
 - After damage + repair the rear of the car can sit too high and handle badly.
 - Jointed body parts (doors, bonnet, flaps) can glitch, especially on Android. A retail-faithful
   `MoveJointedObject` exists behind `C2_MJO_RETAIL` but still causes an intermittent hang.
@@ -50,8 +56,10 @@ Decompilation and native port of 1998's Carmageddon 2.
 - Newly ported, not yet play-tested: career progression after a race (`DoPostRace`),
   environmental sounds, drones (planes/vehicles on paths), action replay controls and
   frozen camera.
-- Remaining stubs: `FlyCar` (cheat), some joystick functions, quit/options confirmation
-  dialogs, debug menus, network play.
+- Remaining stubs: `FlyCar` (cheat), some joystick functions, options confirmation
+  dialog, debug menus, network play.
+- Debug aids to remove before any release: always-on hang watchdog (`hang.txt`) and the
+  at-rest physics log (`rest.txt`).
 
 **Android (AYN Thor)**
 - Plan: the next Thor APK will be released once the game is 100% faithful to the original
@@ -61,6 +69,16 @@ Decompilation and native port of 1998's Carmageddon 2.
 - Image is stretched on the Thor screen; controls/feel still being tuned.
 
 ### Fork log
+
+**2026-12-13**
+- Fixed the game freezing at the first collision: the camera-vs-car collision loop never
+  ended (it must only loop while the camera is inside the car, as in the original).
+- Found the cause of the car shaking at rest (stale rotation speed used to interpolate the
+  display between physics steps); fix in place, untested (see roadmap).
+- Rewrote the per-contact friction pass (`RotateObjectFirstOrder`) from the original code;
+  fixed a joint-data bug in `FUN_004b77b0` that corrupted neighbouring joints.
+- Ported the quit confirmation (Ctrl+Q), two race-menu fixes, and a missing reset in car repair.
+- Added a hang watchdog and an at-rest physics log for debugging (temporary).
 
 **2026-12-06**
 - Fixed a memory leak in the SDL3 GPU renderer (~1.3 MB/s, the game ran out of memory and
