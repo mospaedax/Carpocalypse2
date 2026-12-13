@@ -2010,6 +2010,12 @@ int C2_NAKED C2_HOOK_FASTCALL CollideCamera2(br_vector3* car_pos, br_vector3* ca
                     BrMatrix34ApplyP(cam_pos, &new_cam_pos, &collision_info->actor->t.t.mat);
                 }
                 BrVector3Accumulate(cam_pos, &delta);
+                /* FIX: retail 0x413555 `test ebx, ebx; jl` only loops again while the
+                 * camera is inside the shape (result < 0); a hit (> 0) ends the loop.
+                 * Looping on hits hung the game on the first car collision. */
+                if (num_collisions > 0) {
+                    break;
+                }
             }
         }
     }
@@ -21783,6 +21789,57 @@ void C2_NAKED C2_HOOK_FASTCALL ApplyPhysicsToCars(tU32 pLast_tick_time, tU32 pFr
     }
     FinishCars(pLast_tick_time + pFrame_period, pFrame_period);
     CheckForDeAttachmentOfNonCars(pFrame_period);
+    {   /* rest log (shake hunt 2026-12-13): per displayed frame, at rest:
+         * master actor matrix vs physics transform, child actor matrices and
+         * a checksum of the body model's vertices (crush/jelly wobble?). */
+        extern FILE* gC2_rest_log;
+        tCar_spec* pc = &gProgram_state.current_car;
+        if (gC2_rest_log != NULL && gProgram_state.racing && pc->collision_info != NULL
+                && pc->car_master_actor != NULL && BrVector3LengthSquared(&pc->collision_info->v) < 4.f) {
+            br_matrix34* am = &pc->car_master_actor->t.t.mat;
+            br_matrix34* tm = &pc->collision_info->transform_matrix;
+            br_model* mdl = pc->car_model_actor != NULL ? pc->car_model_actor->model : NULL;
+            double sx = 0., sy = 0., sz = 0., smax = 0.;
+            int k;
+            if (mdl != NULL && mdl->vertices != NULL) {
+                for (k = 0; k < mdl->nvertices; k++) {
+                    sx += mdl->vertices[k].p.v[0];
+                    sy += mdl->vertices[k].p.v[1];
+                    sz += mdl->vertices[k].p.v[2];
+                    if (mdl->vertices[k].p.v[1] > smax) smax = mdl->vertices[k].p.v[1];
+                }
+            }
+            fprintf(gC2_rest_log, "FRAME %u am.x=%+.4f %+.4f %+.4f am.y=%+.4f %+.4f %+.4f am.t=%.4f %.4f %.4f | tm.y=%+.4f %+.4f %+.4f tm.t=%.4f %.4f %.4f",
+                (unsigned)pLast_tick_time,
+                (double)am->m[0][0], (double)am->m[0][1], (double)am->m[0][2],
+                (double)am->m[1][0], (double)am->m[1][1], (double)am->m[1][2],
+                (double)am->m[3][0], (double)am->m[3][1], (double)am->m[3][2],
+                (double)tm->m[1][0], (double)tm->m[1][1], (double)tm->m[1][2],
+                (double)tm->m[3][0], (double)tm->m[3][1], (double)tm->m[3][2]);
+            if (pc->car_model_actor != NULL) {
+                br_matrix34* cm = &pc->car_model_actor->t.t.mat;
+                fprintf(gC2_rest_log, " | model.y=%+.4f %+.4f %+.4f model.t=%+.4f %+.4f %+.4f",
+                    (double)cm->m[1][0], (double)cm->m[1][1], (double)cm->m[1][2],
+                    (double)cm->m[3][0], (double)cm->m[3][1], (double)cm->m[3][2]);
+            }
+            if (pc->car_actor != NULL && pc->car_actor != pc->car_model_actor) {
+                br_matrix34* ca = &pc->car_actor->t.t.mat;
+                fprintf(gC2_rest_log, " | car.y=%+.4f %+.4f %+.4f car.t=%+.4f %+.4f %+.4f",
+                    (double)ca->m[1][0], (double)ca->m[1][1], (double)ca->m[1][2],
+                    (double)ca->m[3][0], (double)ca->m[3][1], (double)ca->m[3][2]);
+            }
+            fprintf(gC2_rest_log, " | verts n=%d sum=%.4f %.4f %.4f ymax=%.4f",
+                mdl != NULL ? mdl->nvertices : -1, sx, sy, sz, smax);
+            {
+                tPhysics_object* o = pc->collision_info;
+                fprintf(gC2_rest_log, " | rw=%+.4f %+.4f %+.4f w=%+.4f %+.4f %+.4f dis=%d 1df=%d child=%p sync=%d\n",
+                    (double)o->rotate_omega.v[0], (double)o->rotate_omega.v[1], (double)o->rotate_omega.v[2],
+                    (double)o->omega.v[0], (double)o->omega.v[1], (double)o->omega.v[2],
+                    (int)o->disable_move_rotate, (int)o->field_0x1df, (void*)o->child, (int)gPHIL_mechanics_time_sync);
+            }
+            fflush(gC2_rest_log);
+        }
+    }
 #else
     __asm {
             sub esp, 0xc

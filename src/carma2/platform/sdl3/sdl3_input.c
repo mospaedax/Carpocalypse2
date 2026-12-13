@@ -615,18 +615,28 @@ static DWORD WINAPI HangWatchdog(LPVOID pArg) {
             still = 0;
             continue;
         }
-        if (++still == 5) {
+        if (++still >= 5 && still <= 9) {
+            /* 5 samples, one per second, each: EIP + EBP frame chain (needs
+             * -fno-omit-frame-pointer) + raw code addresses near ESP. */
             CONTEXT ctx;
-            FILE* f = fopen("hang.txt", "w");
+            FILE* f = fopen("hang.txt", still == 5 ? "w" : "a");
             ctx.ContextFlags = CONTEXT_FULL;
             SuspendThread(gHang_main_thread);
             if (f != NULL && GetThreadContext(gHang_main_thread, &ctx)) {
                 DWORD* sp = (DWORD*)ctx.Esp;
+                DWORD* fp = (DWORD*)ctx.Ebp;
                 int k;
                 DWORD base = (DWORD)(uintptr_t)GetModuleHandleA(NULL);
                 /* addresses rebased to the link base 0x400000 (ASLR) */
-                fprintf(f, "base 0x%08lx eip 0x%08lx\n", (unsigned long)base, (unsigned long)(ctx.Eip - base + 0x400000));
-                for (k = 0; k < 4096; k++) {
+                fprintf(f, "sample %d base 0x%08lx eip 0x%08lx\n", still - 4, (unsigned long)base, (unsigned long)(ctx.Eip - base + 0x400000));
+                for (k = 0; k < 64 && fp != NULL && !IsBadReadPtr(fp, 8); k++) {
+                    DWORD ret = fp[1];
+                    if (ret < base + 0x1000 || ret >= base + 0x1000000) break;
+                    fprintf(f, "frame 0x%08lx\n", (unsigned long)(ret - base + 0x400000));
+                    if ((DWORD*)fp[0] <= fp) break;
+                    fp = (DWORD*)fp[0];
+                }
+                for (k = 0; k < 512; k++) {
                     DWORD v;
                     if (IsBadReadPtr(sp + k, 4)) break;
                     v = sp[k];
@@ -650,7 +660,7 @@ void C2_HOOK_FASTCALL PDSetKeyArray(int *pKeys, int pMark) {
 
 #if defined(_WIN32) && defined(__i386__)
     gHang_heartbeat++;
-    if (gHang_main_thread == NULL && gAutokeys_count > 0) {
+    if (gHang_main_thread == NULL) { /* always on (debug hunt 2026-12-13) */
         DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &gHang_main_thread, 0, FALSE, DUPLICATE_SAME_ACCESS);
         CreateThread(NULL, 0, HangWatchdog, NULL, 0, NULL);
     }

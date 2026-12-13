@@ -8790,7 +8790,7 @@ void C2_NAKED C2_HOOK_FASTCALL FRONTEND_DrawMenu(tFrontend_spec* pFrontend) {
         }
 
         brender_item->actor->render_style = BR_RSTYLE_FACES;
-        text = item->stringId >= 0x400 ? item->text : IString_Get(item->stringId);
+        text = item->stringId > 0x400 ? item->text : IString_Get(item->stringId); /* retail: cmp 0x400; jle */
         if (item->flags & 0x1) {
             if (text != NULL) {
                 TransparentPolyFontTextInABox(item->unlitFont, text,
@@ -8826,7 +8826,7 @@ void C2_NAKED C2_HOOK_FASTCALL FRONTEND_DrawMenu(tFrontend_spec* pFrontend) {
     }
     blend_x = BR_FIXED_INT((int)(255. * (0.3 + 0.7 * gFrontend_throb_factor)));
     gFrontend_brender_items[gFrontend_selected_item_index].prims[1].v.x = blend_x;
-    BrMaterialUpdate(gFrontend_brender_items[gFrontend_selected_item_index].material, BR_MATU_EXTRA_PRIM);
+    BrMaterialUpdate(gFrontend_brender_items[gFrontend_selected_item_index].material, BR_MATU_ALL); /* retail pushes 0x7fff */
     if (pFrontend->items[gFrontend_selected_item_index].glowDisabled != 0) {
         for (i = 0; i < gFrontend_count_brender_items; i++) {
             if (pFrontend->items[i].glowDisabled == pFrontend->items[gFrontend_selected_item_index].glowDisabled
